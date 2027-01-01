@@ -3,7 +3,10 @@ mod api;
 #[cfg_attr(not(target_os = "freebsd"), allow(dead_code, unused_imports))]
 mod bridge;
 mod config;
+mod network;
+mod rules;
 mod service;
+mod updates;
 
 use anyhow::{Result, bail, ensure};
 use config::{Profile, Settings};
@@ -30,6 +33,26 @@ enum Request {
     Groups,
     Connections,
     Rules,
+    Providers,
+    CheckUpdate {
+        component: String,
+    },
+    InstallUpdate {
+        component: String,
+        tag: String,
+        sha256: String,
+    },
+    UpdateProvider {
+        name: String,
+    },
+    RuleBook {
+        index: usize,
+    },
+    SaveRules {
+        index: usize,
+        revision: String,
+        rules: Vec<String>,
+    },
     Select {
         group: String,
         name: String,
@@ -62,7 +85,16 @@ enum Request {
 fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
     use Request::*;
     let _guard = match request {
-        Status | Logs | Groups | Connections | Rules | Profile { .. } | Delay { .. } => None,
+        Status
+        | Logs
+        | Groups
+        | Connections
+        | Rules
+        | RuleBook { .. }
+        | CheckUpdate { .. }
+        | Providers
+        | Profile { .. }
+        | Delay { .. } => None,
         _ => {
             let lock = svc.lock("action.lock")?;
             ensure!(
@@ -79,6 +111,9 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
         svc.stop()?;
         return Ok(json!({}));
     }
+    if _guard.is_some() {
+        ensure!(!updates::busy(svc), tr("Update in progress", "正在升级"));
+    }
     let state = svc.state()?;
     let mut next = state.clone();
     match request {
@@ -88,6 +123,24 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
         Groups => return svc.api()?.groups(),
         Connections => return svc.api()?.get("/connections"),
         Rules => return svc.api()?.get("/rules"),
+        Providers => return svc.api()?.providers(),
+        CheckUpdate { component } => return updates::available(svc, &component),
+        InstallUpdate {
+            component,
+            tag,
+            sha256,
+        } => updates::install(svc, &component, &tag, &sha256)?,
+        UpdateProvider { name } => svc.api()?.update_provider(&name)?,
+        RuleBook { index } => return rules::read(&state, index),
+        SaveRules {
+            index,
+            revision,
+            rules,
+        } => {
+            rules::edit(&mut next, index, &revision, rules)?;
+            svc.validate(&next, index)?;
+            svc.commit(&state, &next, lan, index == state.active)?;
+        }
         Delay { node } => return svc.api()?.delay(&node),
         Select { group, name } => svc.api()?.select(&group, &name)?,
         Close { id } => svc.api()?.close(&id)?,
@@ -102,7 +155,11 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
             let reload = next.settings.port != settings.port
                 || next.settings.level != settings.level
                 || next.settings.transparent != settings.transparent
-                || next.settings.bypass != settings.bypass;
+                || next.settings.bypass != settings.bypass
+                || next.settings.network != settings.network;
+            if settings.transparent && reload {
+                settings.network.selected(lan)?;
+            }
             next.settings = settings;
             if reload {
                 svc.validate(&next, next.active)?;
@@ -135,15 +192,15 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
                 next.profiles.push(profile);
                 next.profiles.len() - 1
             };
-            svc.validate(&next, i)?;
             if activate {
                 next.active = i;
             }
+            svc.validate(&next, i)?;
             svc.commit(&state, &next, lan, next.active == i)?;
         }
         Activate { index } => {
-            svc.validate(&state, index)?;
             next.active = index;
+            svc.validate(&next, index)?;
             svc.commit(&state, &next, lan, true)?;
         }
         Delete { index } => {
@@ -186,6 +243,11 @@ fn run() -> Result<Value> {
                 return Ok(Value::Null);
             }
             Request::Start
+        }
+        "validate" => {
+            let state = svc.state()?;
+            svc.validate(&state, state.active)?;
+            return Ok(Value::Null);
         }
         "start" => Request::Start,
         "restart" => Request::Restart,

@@ -75,7 +75,14 @@ impl Service {
             run: "/var/run/pfclash".into(),
             state: "/conf/pfclash/profiles.json".into(),
             cache: "/var/db/pfclash".into(),
-            core: "/usr/local/libexec/pfclash/mihomo".into(),
+            core: {
+                let path = PathBuf::from("/usr/local/libexec/pfclash/mihomo.local");
+                if path.is_file() {
+                    path
+                } else {
+                    "/usr/local/libexec/pfclash/mihomo".into()
+                }
+            },
         };
         #[cfg(not(target_os = "freebsd"))]
         let svc = {
@@ -101,6 +108,16 @@ impl Service {
         };
         fs::create_dir_all(&svc.run)?;
         Ok(svc)
+    }
+
+    pub fn core_version(&self) -> Result<String> {
+        let out = Command::new(&self.core).arg("-v").output()?;
+        ensure!(out.status.success(), "Could not read Mihomo version");
+        Ok(String::from_utf8(out.stdout)?
+            .split_whitespace()
+            .find(|s| s.starts_with('v'))
+            .context("Invalid Mihomo version")?
+            .to_string())
     }
 
     pub fn state(&self) -> Result<State> {
@@ -359,6 +376,11 @@ impl Service {
             .context(crate::tr("TCP proxy port is in use", "TCP 代理端口已占用"))?;
         let _ = UdpSocket::bind(addr)
             .context(crate::tr("UDP proxy port is in use", "UDP 代理端口已占用"))?;
+        for port in settings.network.extra_ports() {
+            let addr = (Ipv4Addr::LOCALHOST, port);
+            let _ = TcpListener::bind(addr).with_context(|| format!("TCP port {port}"))?;
+            let _ = UdpSocket::bind(addr).with_context(|| format!("UDP port {port}"))?;
+        }
         let mut child = cmd
             .spawn()
             .context(crate::tr("Could not start Mihomo", "无法启动 Mihomo"))?;
@@ -408,7 +430,9 @@ impl Service {
                     "内核启动超时，请检查网络或配置"
                 )
             );
-            if TcpStream::connect((Ipv4Addr::LOCALHOST, settings.port)).is_ok()
+            if std::iter::once(settings.port)
+                .chain(settings.network.extra_ports())
+                .all(|p| TcpStream::connect((Ipv4Addr::LOCALHOST, p)).is_ok())
                 && let Ok(version) = api.get("/version")
             {
                 break version["version"].clone();
@@ -416,7 +440,12 @@ impl Service {
             thread::sleep(Duration::from_millis(100));
         };
         let ready = || -> Result<()> {
-            let info = json!({"version":version,"lan":lan,"transparent":settings.transparent,
+            let names = settings
+                .network
+                .selected(lan)
+                .unwrap_or_default()
+                .join(", ");
+            let info = json!({"version":version,"lan":names,"transparent":settings.transparent,
                 "since":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()});
             atomic(&self.run.join("ready"), &serde_json::to_vec(&info)?)
         };
@@ -448,9 +477,15 @@ impl Service {
     }
 
     pub fn status(&self, state: &State, lan: &str) -> Result<Value> {
-        let mut result = json!({"running":self.running()?,"lan":lan,"settings":state.settings,
+        let names = state
+            .settings
+            .network
+            .selected(lan)
+            .unwrap_or_default()
+            .join(", ");
+        let mut result = json!({"running":self.running()?,"lan":names,"interfaces":crate::network::interfaces(lan),"settings":state.settings,
             "active":state.active,"profiles":state.profiles.iter().map(|p|&p.name).collect::<Vec<_>>(),
-            "manager":env!("CARGO_PKG_VERSION")});
+            "upgrade":crate::updates::status(self),"manager":env!("CARGO_PKG_VERSION")});
         if let Ok(api) = self.api() {
             result["info"] = serde_json::from_slice(&fs::read(self.run.join("ready"))?)?;
             if let Ok(mut snapshot) = api.get("/connections") {

@@ -13,28 +13,34 @@ use tokio::{
 
 pub fn rules(lan: &str, config: &Settings) -> Result<String> {
     config.validate()?;
-    ensure!(
-        !lan.is_empty()
-            && lan.len() <= 15
-            && lan.as_bytes()[0].is_ascii_alphabetic()
-            && lan
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-        crate::tr("Invalid physical LAN interface", "LAN 物理接口无效")
-    );
+    let selected = config.network.selected(lan)?;
     let mut skip = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4".to_string();
     for cidr in &config.bypass {
         skip.push_str(", ");
         skip.push_str(cidr);
     }
     // No 'pass' modifier. The local destination still needs permission under pfSense's filter policy.
-    Ok(format!(
-        "table <pfclash_skip> const {{ {skip} }}\n\
-        no rdr on {lan} inet from any to self\n\
-        no rdr on {lan} inet from any to ({lan}:network)\n\
-        no rdr on {lan} inet proto {{ tcp udp }} from any to any port 53\n\
-        rdr on {lan} inet proto {{ tcp udp }} from ({lan}:network) to ! <pfclash_skip> -> 127.0.0.1 port {REDIRECT}\n"
-    ))
+    let mut out = format!("table <pfclash_skip> const {{ {skip} }}\n");
+    for iface in &selected {
+        let rdr = format!("rdr on {iface} inet proto {{ tcp udp }} from ({iface}:network)");
+        if config.network.dns != "off" {
+            out += &format!(
+                "{rdr} to any port 53 -> 127.0.0.1 port {}\n",
+                crate::network::DNS_PORT
+            );
+        }
+        out += &format!("no rdr on {iface} inet from any to self\n");
+        for subnet in &selected {
+            out += &format!("no rdr on {iface} inet from any to ({subnet}:network)\n");
+        }
+        out += &format!("no rdr on {iface} inet proto {{ tcp udp }} from any to any port 53\n");
+        if config.network.dns == "fake-ip" {
+            // The synthetic pool is inside the normally bypassed benchmark range.
+            out += &format!("{rdr} to 198.18.0.0/16 -> 127.0.0.1 port {REDIRECT}\n");
+        }
+        out += &format!("{rdr} to ! <pfclash_skip> -> 127.0.0.1 port {REDIRECT}\n");
+    }
+    Ok(out)
 }
 
 fn address(dst: SocketAddrV4) -> [u8; 7] {
@@ -231,7 +237,8 @@ pub async fn run(lan: &str, settings: &Settings, ready: impl FnOnce() -> Result<
     let udp = Arc::new(UdpSocket::bind(addr).await?);
     let pf = pf::install(&text)?;
     ready()?;
-    let port = settings.port;
+    let ports = settings.network.ports();
+    let port_for = |peer: SocketAddr| ports.get(&peer.ip()).copied().unwrap_or(settings.port);
     let slots = Arc::new(Semaphore::new(4096));
     let mut flows: HashMap<_, mpsc::Sender<Vec<u8>>> = HashMap::new();
     let mut timer = tokio::time::interval(Duration::from_secs(10));
@@ -252,6 +259,7 @@ pub async fn run(lan: &str, settings: &Settings, ready: impl FnOnce() -> Result<
             incoming=tcp.accept()=>{
                 let (mut socket,peer)=incoming?;
                 let Ok(permit)=slots.clone().try_acquire_owned() else {continue};
+                let port=port_for(peer);
                 let Some(dst)=lookup(peer,6) else {continue};
                 tokio::spawn(async move {
                     let _guard=permit;
@@ -268,7 +276,7 @@ pub async fn run(lan: &str, settings: &Settings, ready: impl FnOnce() -> Result<
                     if flows.len()>=1024 {continue}
                     let (tx,rx)=mpsc::channel(16);
                     flows.insert(key,tx);
-                    tokio::spawn(relay_udp(udp.clone(),peer,dst,port,rx));
+                    tokio::spawn(relay_udp(udp.clone(),peer,dst,port_for(peer),rx));
                 }
                 let _=flows[&key].try_send(buf[..10+len].to_vec());
             }
@@ -296,6 +304,25 @@ mod tests {
         for wrong in ["", "emu0\npass", "lo0;", "/etc/pf", "*"] {
             assert!(rules(wrong, &s).is_err());
         }
+    }
+    #[test]
+    fn network_scopes_and_dns_precedence() {
+        let mut state = crate::config::State::default();
+        let settings = &mut state.settings;
+        settings.network.interfaces = vec!["lan".into(), "opt3".into()];
+        assert!(rules("lan=igb1", settings).is_err());
+        assert!(rules("lan=igb1;opt3=lo0", settings).is_err());
+        assert!(rules("lan=igb1;opt3=igb1", settings).is_err());
+        let names = "wan=igb0;lan=igb1;opt3=igb2.30";
+        let old = rules(names, settings).unwrap();
+        assert!(!old.contains("igb0") && !old.contains("1053"));
+        settings.network.dns = "fake-ip".into();
+        let new = rules(names, settings).unwrap();
+        assert!(new.contains("on igb2.30 inet from any to (igb1:network)"));
+        assert!(new.find("port 1053").unwrap() < new.find("to self").unwrap());
+        assert!(new.contains("to 198.18.0.0/16 -> 127.0.0.1 port 17893"));
+        settings.network.interfaces = vec!["wan".into()];
+        assert!(rules(names, settings).is_err());
     }
     #[test]
     fn socks_frames() {

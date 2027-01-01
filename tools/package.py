@@ -9,7 +9,7 @@ import sys
 import tarfile
 from cross import ARCH, ROOT, WORK, verified
 
-VERSION = '0.1.1'
+VERSION = '0.2.0'
 CORE = 'v1.19.36'
 DIST = ROOT / 'dist'
 ASSETS = {
@@ -23,7 +23,8 @@ def text(name):
 
 
 def html():
-    return text('web/index.html').replace('/* STYLE */', text('web/style.css')).replace('/* SCRIPT */', text('web/app.js'))
+    scripts = '\n'.join(text('web/' + f) for f in ('features.js', 'rules.js', 'app.js'))
+    return text('web/index.html').replace('/* STYLE */', text('web/style.css')).replace('/* SCRIPT */', scripts)
 
 
 def rust_notices(target):

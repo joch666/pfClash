@@ -9,7 +9,7 @@ const env={...process.env,PFCLASH_LAB:lab};
 fs.copyFileSync('.work/core-win/mihomo-windows-amd64-v1.exe',lab+'/mihomo.exe');
 fs.copyFileSync('pfsense/pfclash.inc',lab+'/pfclash.inc');
 const read=p=>fs.readFileSync(p,'utf8');
-const html=read('web/index.html').replace('/* STYLE */',()=>read('web/style.css')).replace('/* SCRIPT */',()=>read('web/app.js'));
+const html=read('web/index.html').replace('/* STYLE */',()=>read('web/style.css')).replace('/* SCRIPT */',()=>['features','rules','app'].map(f=>read('web/'+f+'.js')).join('\n'));
 fs.writeFileSync(lab+'/index.html',html.replace('<head>','<head><script>var csrfMagicToken="test-only";</script>'));
 fs.writeFileSync(lab+'/pfclash.php', read('pfsense/pfclash.php').replace('/usr/local/pkg/pfclash.inc','pfclash.inc')
   .replace('/usr/local/libexec/pfclash/pfclash',manager.replaceAll('\\','/')).replace('/usr/local/share/pfSense-pkg-Clash/index.html','index.html').replace('/dev/null','NUL'));
@@ -19,7 +19,10 @@ function getUserEntry($u){return ['item'=>[]];}
 function isAdminUID($u){return true;}
 function userHasPrivilege($u,$p){return false;}
 function config_path_enabled($path){return true;}
-function get_real_interface($if){return $if==='lan'?'igb1':'igb0';}
+function get_real_interface($if){return ['lan'=>'igb1','opt1'=>'igb1.20','opt2'=>'igb0','opt3'=>'igb2','wan'=>'igb0'][$if];}
+function config_get_path($path,$default){return $path==='interfaces'?['lan'=>[],'opt1'=>[],'opt2'=>[],'opt3'=>['gateway'=>'GW2'],'wan'=>[]]:$default;}
+if(!function_exists('gettext')){function gettext($s){return $s;}}
+function system_get_dhcpleases(){return ['lease'=>[['ip'=>'192.168.7.12','mac'=>'02:00:00:00:00:01','hostname'=>'Studio','act'=>'active','if'=>'lan']]];}
 if($_SERVER['REQUEST_METHOD']==='POST'&&($_POST['__csrf_magic']??'')!=='test-only'){http_response_code(403);exit;}`);
 const cli=(action,data={})=>JSON.parse(execFileSync(manager,['request','igb1'],{env,input:JSON.stringify({action,...data}),encoding:'utf8'})).data;
 const settings={...cli('status').settings,transparent:false,port:17890};
@@ -33,7 +36,12 @@ const server=net.createServer(socket=>{
     socket.write(Buffer.alloc(13000+Math.round(10000*Math.sin(++i/22))));
   },100);
 });
-let browser,proxy;
+let browser,proxy,fetches=0;
+const provider=require('http').createServer((req,res)=>{
+  fetches++;
+  res.setHeader('subscription-userinfo','upload=1024; download=1024; total=1048576; expire=2100000000');
+  res.end('proxies:\n  - {name: local-only, type: http, server: 127.0.0.1, port: 18788}\n');
+});
 (async()=>{
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM||undefined});
   const url='http://127.0.0.1:18783/pfclash.php';
@@ -43,7 +51,7 @@ let browser,proxy;
   assert.equal(await chinese.locator('html').getAttribute('lang'),'zh-CN');
   await chinese.close();
   const page=await browser.newPage({locale:'en-US',viewport:{width:1440,height:930}});
-  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(7500);
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(20000);
   const click=title=>page.getByRole('button',{name:title,exact:true}).first().click();
   const nav=title=>page.locator('nav').getByText(title,{exact:true}).click();
   page.on('dialog',d=>d.accept());
@@ -78,6 +86,31 @@ let browser,proxy;
   await page.locator('.node button').filter({hasText:'DIRECT'}).first().click();
   await page.locator('.node.on').filter({hasText:'DIRECT'}).first().waitFor();
   await nav('规则');await page.locator('td').filter({hasText:'Network policy'}).waitFor();
+  await click('编辑规则');
+  await page.fill('#rulePattern','example.org');
+  await page.selectOption('#rulePolicy','REJECT');await click('添加规则');
+  await click('下移');await page.locator('[aria-label=上移]').nth(1).click();
+  await page.fill('#rulePattern','delete.example');await click('添加规则');
+  await page.locator('[aria-label=删除规则]').nth(1).click();
+  await click('校验并应用');await page.locator('#ruleEditor').waitFor({state:'hidden'});
+  await page.getByText('example.org',{exact:true}).waitFor();
+  const edited=cli('rule_book',{index:1});assert.deepEqual(edited.rules,['DOMAIN-SUFFIX,example.org,REJECT','MATCH,Network policy']);
+  await nav('网络');
+  await page.locator('#dnsMode').waitFor();
+  assert.equal(await page.locator('[name=iface]').count(),2);
+  await page.check('[value=opt1]');await page.selectOption('#dnsMode','fake-ip');
+  await page.locator('summary').click();await click('分配策略');
+  await page.selectOption('.assignment select','Network policy');
+  await click('English');await page.locator('#dnsMode').waitFor();
+  assert.equal(await page.inputValue('#dnsMode'),'fake-ip');
+  await page.screenshot({path:'.work/network-en.png',fullPage:true});
+  await click('Apply network settings');
+  await page.getByText('Settings applied',{exact:true}).waitFor();
+  assert.deepEqual(cli('status').settings.network.clients,[{ip:'192.168.7.12',policy:'Network policy'}]);
+  await click('简体中文');await page.locator('#dnsMode').waitFor();
+  await page.screenshot({path:'.work/network-zh.png',fullPage:true});
+  await nav('升级');await click('检查更新');
+  await page.locator('#warn').filter({hasText:'FreeBSD'}).waitFor();
   await nav('日志');await page.locator('#log').filter({hasText:'configuration'}).waitFor();
   await nav('设置');await page.fill('#port','19090');await click('保存设置');
   await page.locator('#warn').filter({hasText:'混合端口'}).waitFor();
@@ -109,17 +142,30 @@ let browser,proxy;
   await page.screenshot({path:'.work/overview-zh.png'});
   await click('English');await page.locator('#plot').waitFor();
   await page.setViewportSize({width:390,height:844});
-  for(const [label,selector] of [['Profiles','.selected'],['Proxies','.node'],['Rules','td'],['Logs','#log'],['Settings','#port'],['Connections','td']]){
+  for(const [label,selector] of [['Profiles','.selected'],['Proxies','.node'],['Rules','td'],['Logs','#log'],['Settings','#port'],['Network','#dnsMode'],['Updates','.provider'],['Connections','td']]){
     await nav(label);await page.locator(selector).first().waitFor();
     assert(!/\p{Script=Han}/u.test(await page.locator('main').innerText()),label);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),label);
   }
   await click('Disconnect');
   await page.getByText('No matching connections').waitFor();
+  // Supply a local HTTP fixture directly to the temporary test core. Production imports require HTTPS.
+  await new Promise(resolve=>provider.listen(18787,'127.0.0.1',resolve));
+  const secret=read(lab+'/run/secret');
+  const fixture={'mixed-port':17890,'external-controller':'127.0.0.1:19090',secret,
+    'proxy-providers':{fixture:{type:'http',url:'http://127.0.0.1:18787/test',interval:3600}},
+    'proxy-groups':[{type:'select',name:'test-group',use:['fixture']}],rules:['MATCH,DIRECT']};
+  const loaded=await fetch('http://127.0.0.1:19090/configs?force=true',{method:'PUT',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+secret},
+    body:JSON.stringify({payload:JSON.stringify(fixture)})});
+  assert.equal(loaded.status,204);
+  await nav('Profiles');await page.locator('#providers').filter({hasText:'left of'}).waitFor();
+  const count=fetches;assert(count>=1);await click('Update now');
+  await page.getByText('Provider updated',{exact:true}).waitFor();assert(fetches>count);
   await click('Stop service');await page.getByText('Stopped',{exact:true}).first().waitFor();
   assert.equal(cli('status').running,false);
   assert.equal(cli('status').settings.autostart,true);
   assert.deepEqual(errors,[]);console.log('Browser and core integration passed',lab);
 })().catch(e=>{console.error(lab,e);process.exitCode=1}).finally(async()=>{
-  proxy?.destroy();server.close();await browser?.close();php.kill();cli('stop');
+  proxy?.destroy();provider.close();server.close();await browser?.close();php.kill();cli('stop');
 });

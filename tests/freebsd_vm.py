@@ -39,8 +39,13 @@ iso.write_bytes(data)
 del data
 
 with tarfile.open(work / 'lab.tar', 'w') as f:
-    f.add('dist/pfclash-0.1.1-amd64.tar.gz', 'bundle.tar.gz')
+    f.add('dist/pfclash-0.2.0-amd64.tar.gz', 'bundle.tar.gz')
     f.add(work / 'usr/local/sbin/pkg-static', 'pkg-static')
+    # Local bytes stand in for the HTTPS transfer in this offline VM.
+    script = Path('pfsense/upgrade.sh').read_text(encoding='utf-8').replace('fetch -T 90 -qo asset "$url"', 'cp "$url" asset').encode()
+    info = tarfile.TarInfo('upgrade.sh')
+    info.size = len(script)
+    f.addfile(info, io.BytesIO(script))
     content = Path('tests/guest.sh.in').read_bytes().replace(b'\r\n', b'\n')
     info = tarfile.TarInfo('test.sh')
     info.size = len(content)
@@ -49,15 +54,15 @@ with tarfile.open(work / 'lab.tar', 'w') as f:
 cmd = [os.getenv('QEMU', str(work/'qemu/qemu-system-x86_64.exe'))]
 if (work/'qemu/share').exists():
     cmd.extend(['-L', work/'qemu/share'])
-cmd.extend(['-m','1024','-accel','tcg','-cpu','max','-smp','2','-display','none',
+cmd.extend(['-m','2048','-accel','tcg','-cpu','max','-smp','2','-display','none',
             '-serial','stdio','-no-reboot','-nic','none','-monitor','none','-cdrom',iso,
             '-boot','d','-drive','if=virtio,file=.work/lab.tar,format=raw,readonly=on'])
 log = work/'guest.log'
 with log.open('wb') as f:
-    subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=240, check=True)
+    subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=420, check=True)
 output = log.read_text(encoding='utf-8',errors='replace')
-for message in ['\nHTTP_REPLY\n','\nUDP_REPLY\n', 'Domain(blocked.example) using REJECT',
+for message in ['\nHTTP_REPLY\n','\nUDP_REPLY\n','\nPOLICY_REPLY\n','\nDNS_RETURN_OK\n','\nUPGRADE_OK\n', 'Domain(blocked.example) using REJECT',
                 'DstPort(8890) using REJECT', 'Installed. Open Services', 'Removed. Settings', '\nCOMPLETE\n']:
     if message not in output:
         raise RuntimeError(f'Missing {message!r}, see {log}')
-print('FreeBSD package lifecycle and transparent TCP/UDP tests passed.')
+print('FreeBSD package, PF, device override, Fake-IP and offline upgrade tests passed.')

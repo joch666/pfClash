@@ -16,6 +16,8 @@ pub struct Settings {
     pub autostart: bool,
     pub transparent: bool,
     pub bypass: Vec<String>,
+    #[serde(default)]
+    pub network: crate::network::Network,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -41,6 +43,7 @@ impl Default for State {
                 autostart: false,
                 transparent: true,
                 bypass: vec![],
+                network: Default::default(),
             },
             active: 0,
             profiles: vec![Profile {
@@ -96,7 +99,7 @@ impl Settings {
                 )
             );
         }
-        Ok(())
+        self.network.validate(self.port)
     }
 }
 
@@ -208,6 +211,7 @@ impl State {
                 .context(crate::tr("No usable proxy group found", "缺少可用策略组"))?;
             doc["rules"] = json!([format!("MATCH,{name}")]);
         }
+        settings.network.apply(&mut doc, index == self.active)?;
         Ok(serde_json::to_vec(&doc)?)
     }
 }
@@ -215,6 +219,39 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn version_one_state_and_device_policies() {
+        let mut original = json!(State::default());
+        original["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("network");
+        let mut s: State = serde_json::from_value(original).unwrap();
+        assert_eq!(s.settings.network, crate::network::Network::default());
+        let n = &mut s.settings.network;
+        n.dns = "fake-ip".into();
+        n.clients=serde_json::from_value(json!([
+            {"ip":"10.0.0.1","policy":"DIRECT"},{"ip":"10.0.0.2","policy":"DIRECT"},{"ip":"10.0.0.3","policy":"Default"}
+        ])).unwrap();
+        let ports = n.ports();
+        assert_eq!(
+            ports[&"10.0.0.1".parse::<std::net::IpAddr>().unwrap()],
+            19100
+        );
+        assert_eq!(
+            ports[&"10.0.0.3".parse::<std::net::IpAddr>().unwrap()],
+            19101
+        );
+        assert!(n.validate(19101).is_err() && n.validate(1053).is_err());
+        let doc: Value = serde_json::from_slice(&s.render(0, "").unwrap()).unwrap();
+        assert_eq!(doc["listeners"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["listeners"][1]["proxy"], "Default");
+        assert_eq!(doc["dns"]["nameserver-policy"]["+.cn"][0], "223.5.5.5");
+        s.settings.network.clients[0].policy = "missing".into();
+        assert!(s.render(0, "").is_err());
+        s.settings.network.clients[1].ip = s.settings.network.clients[0].ip;
+        assert!(s.settings.validate().is_err());
+    }
     #[test]
     fn safe_defaults_and_overrides() {
         let mut s = State::default();

@@ -16,7 +16,7 @@ if ($action === 'register') {
         delete_package_xml('Clash');
     }
 } elseif (in_array($action, ['start', 'restart', 'boot'], true)) {
-    $lan = pfclash_lan();
+    $lan = pfclash_interfaces();
     $args = ['/usr/local/libexec/pfclash/pfclash', $action, $lan];
     $proc = proc_open($args, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes);
     exit(is_resource($proc) ? proc_close($proc) : 1);

@@ -45,6 +45,41 @@ impl Api {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
+    pub fn providers(&self) -> Result<Value> {
+        let data = self.get("/providers/proxies")?;
+        let mut items = vec![];
+        if let Some(providers) = data["providers"].as_object() {
+            for (name, p) in providers {
+                if p["vehicleType"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("compatible"))
+                {
+                    continue;
+                }
+                items.push(json!({"name":name,"type":p["vehicleType"],"updated":p["updatedAt"],
+                    "count":p["proxies"].as_array().map_or(0,Vec::len),"quota":p["subscriptionInfo"]}));
+            }
+        }
+        Ok(Value::Array(items))
+    }
+
+    pub fn update_provider(&self, name: &str) -> Result<()> {
+        let name = segment(name)?;
+        let r = self
+            .agent
+            .put(format!("http://{CONTROL}/providers/proxies/{name}"))
+            .header("Authorization", &self.auth)
+            .config()
+            .timeout_global(Some(Duration::from_secs(25)))
+            .build()
+            .send_empty()?;
+        ensure!(
+            r.status().is_success(),
+            crate::tr("Provider refresh failed", "订阅更新失败")
+        );
+        Ok(())
+    }
+
     pub fn mode(&self, mode: &str) -> Result<()> {
         let res = self
             .agent

@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const shapes = {
  globe:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M2 12h20 M12 2Q3 12 12 22Q21 12 12 2',
+ network:'M2 4h8v6H2z M14 14h8v6h-8z M6 10v7h8 M18 14V7h-8',updates:'M12 3v12m-5-5 5 5 5-5 M4 15v5h16v-5',
  home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  groups:'M5 16V9a7 7 0 0 1 14 0v7 M2 13h6v7H4q-2 0-2-2z M16 13h6v5q0 2-2 2h-4z M19 20q0 2-7 2',
  profiles:'M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
@@ -30,7 +31,7 @@ function setLanguage(locale){
   for(const [el,en] of labels)el.textContent=tr(en,el.dataset.zh);
   for(const [el,en] of hints)el.placeholder=tr(en,el.dataset.zhPlaceholder);
   for(const [el,en] of aria)el.setAttribute('aria-label',tr(en,el.dataset.zhLabel));
-  pages={home:tr('Overview','概览'),groups:tr('Proxies','代理组'),profiles:tr('Profiles','配置文件'),connections:tr('Connections','连接'),rules:tr('Rules','规则'),logs:tr('Logs','日志'),settings:tr('Settings','设置')};
+  pages={home:tr('Overview','概览'),groups:tr('Proxies','代理组'),profiles:tr('Profiles','配置文件'),connections:tr('Connections','连接'),rules:tr('Rules','规则'),logs:tr('Logs','日志'),network:tr('Network','网络'),settings:tr('Settings','设置'),updates:tr('Updates','升级')};
   modes={rule:tr('Rule','规则'),global:tr('Global','全局'),direct:tr('Direct','直连')};
   $('language').lang=tr('zh-CN','en');
   $('language').innerHTML=icon('globe')+tr('简体中文','English');
@@ -148,14 +149,14 @@ function groups(data){
 function profiles(){
   $('view').innerHTML=`<div class="row"><span class="muted">${tr(`${state.profiles.length} ${state.profiles.length===1?'profile':'profiles'} · YAML or HTTPS subscription`,`共 ${state.profiles.length} 个配置 · 支持本地 YAML 和 HTTPS 节点订阅`)}</span>${btn('new',icon('plus')+tr('Add profile','添加配置'),'','solid')}</div><div class="grid two">`+state.profiles.map((p,i)=>
     `<section class="card ${i===state.active?'selected':''}"><div class="row"><h2 class="truncate">${icon('profiles')} ${esc(p)}</h2>${i===state.active?'<span class="pill online">'+tr('Active','使用中')+'</span>':''}</div>
-    <div class="actions">${i===state.active?'':btn('activate',tr('Activate','启用'),i,'solid')}${btn('edit',tr('Edit','编辑'),i)}${btn('export',tr('Export','导出'),i)}${i===state.active?'':btn('delete',tr('Delete','删除'),i,'danger')}</div></section>`).join('')+'</div>';
+    <div class="actions">${i===state.active?'':btn('activate',tr('Activate','启用'),i,'solid')}${btn('edit',tr('Edit','编辑'),i)}${btn('editRules',tr('Edit rules','编辑规则'),i)}${btn('export',tr('Export','导出'),i)}${i===state.active?'':btn('delete',tr('Delete','删除'),i,'danger')}</div></section>`).join('')+'</div>';
 }
 function settings(s=state.settings){
   const lan=esc(state.lan||'LAN');
   const control=(name,note,field)=>`<div class="row control"><div><h3>${name}</h3><p class="muted">${note}</p></div>${field}</div>`;
   const toggle=(id,label)=>`<input aria-label="${label}" type="checkbox" id="${id}" ${s[id]?'checked':''}>`;
   $('view').innerHTML=`<section class="card">
-    ${control(tr('Transparent LAN routing','LAN 透明分流'),tr(`Route new TCP and UDP connections from ${lan} to public IPv4 addresses through Mihomo. Port 53, IPv6 and private networks bypass it.`,`接管 ${lan} 的公网 IPv4 TCP / UDP 新连接。DNS、IPv6 和内网沿用原路径。`),toggle('transparent',tr('Transparent LAN routing','LAN 透明分流')))}
+    ${control(tr('Transparent LAN routing','LAN 透明分流'),tr(`Route new TCP and UDP connections from ${lan} to public IPv4 addresses through Mihomo. IPv6 and private networks bypass it. Configure DNS on the Network page.`,`接管 ${lan} 的公网 IPv4 TCP / UDP 新连接。IPv6 和内网沿用原路径。DNS 策略在网络页面配置。`),toggle('transparent',tr('Transparent LAN routing','LAN 透明分流')))}
     ${control(tr('Start on boot','开机启动'),tr('Start the service when pfSense boots or resyncs packages.','pfSense 启动或重新同步软件包时运行服务。'),toggle('autostart',tr('Start on boot','开机启动')))}
     ${control(tr('Mixed port','混合端口'),tr('Listen for HTTP and SOCKS5 on 127.0.0.1 only.','仅在 127.0.0.1 上提供 HTTP 和 SOCKS5。'),'<input id="port" type="number" min="1024" max="65535" value="'+s.port+'" aria-label="'+tr('Mixed port','混合端口')+'">')}
     ${control(tr('Log level','日志级别'),tr('Debug logs may include browsing activity.','调试日志可能包含访问记录。'),'<select id="level" aria-label="'+tr('Log level','日志级别')+'">'+['silent','error','warning','info','debug'].map(l=>'<option '+(l===s.level?'selected':'')+'>'+l+'</option>').join('')+'</select>')}
@@ -177,12 +178,30 @@ async function refresh(force=false,draft){
     state=s;sample(s);
     $('health').textContent=s.traffic?tr('Running','运行中'):s.running?tr('Starting','连接内核中'):tr('Stopped','已停止');
     $('health').className='pill'+(s.traffic?' online':'');
-    $('power').disabled=false;$('power').className=s.running?'danger':'solid';
+    $('power').disabled=$('language').disabled||s.upgrade.running;$('power').className=s.running?'danger':'solid';
     $('power').innerHTML=icon('power')+(s.running?tr('Stop service','停止服务'):tr('Start service','启动服务'));
     $('power').dataset.do=s.running?'stop':'start';
     const stopped=!s.traffic;
     if(page==='home')home();
-    if(page==='profiles'){profiles();return}
+    if(page==='profiles'){
+      profiles();
+      if(!stopped){
+        $('view').insertAdjacentHTML('beforeend','<div id="providers"></div>');
+        const providers=await api('providers');
+        if(id===revision)providersView(providers);
+      }
+      return;
+    }
+    if(page==='network'){
+      const [clients,book]=await Promise.all([api('clients'),api('rule_book',{index:s.active})]);
+      if(id===revision)networkView(draft||s.settings.network,clients,book.choices);
+      return;
+    }
+    if(page==='updates'){updateView();return}
+    if(page==='rules'&&stopped){
+      $('view').innerHTML=`<section class="card feature">${btn('editRules',tr('Edit rules','编辑规则'),s.active,'solid')}<small>${tr('Start the service to see live hits.','启动服务后可查看实时命中记录。')}</small></section>`;
+      return;
+    }
     if(page==='settings'){if(force)settings(draft);return}
     if(page==='logs'){
       const data=await api('logs');
@@ -202,7 +221,7 @@ async function refresh(force=false,draft){
     const data=page==='home'?s:await api(page);
     if(id!==revision)return;
     if(page!=='home'&&(force||!$('filter'))){
-      $('view').innerHTML=`<section class="card"><div class="row"><h2>${page==='rules'?tr('Routing rules · Up to 500','路由规则 · 最多显示 500 条'):tr('Connections · Latest 300','实时连接 · 最近 300 条')}</h2><input id="filter" placeholder="${tr('Search','搜索')}" aria-label="${tr('Search','搜索')}"></div><div id="live"></div></section>`;
+      $('view').innerHTML=`<section class="card"><div class="row"><h2>${page==='rules'?tr('Routing rules · Up to 500','路由规则 · 最多显示 500 条'):tr('Connections · Latest 300','实时连接 · 最近 300 条')}</h2>${page==='rules'?btn('editRules',tr('Edit rules','编辑规则'),s.active,'solid'):''}<input id="filter" placeholder="${tr('Search','搜索')}" aria-label="${tr('Search','搜索')}"></div><div id="live"></div></section>`;
       $('filter').value=search;
       $('filter').oninput=()=>{search=$('filter').value.toLowerCase();refresh()};
     }
@@ -256,9 +275,10 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('button[data-do]');
   if(!b||busy||!state)return;
   const {do:act,i,group}=b.dataset,index=Number(i);
-  warning();busy=true;b.disabled=true;
+  warning();busy=true;b.disabled=true;$('language').disabled=true;$('power').disabled=true;
   let waiting;
   try{
+    if(act==='editRules'){await editRules(index);return}
     if(act==='profiles'){location.hash='profiles';return}
     if(act==='new'||act==='edit'){await edit(act==='new'?null:index);return}
     if(act==='export'){
@@ -266,14 +286,30 @@ document.addEventListener('click',async e=>{
       a.href=URL.createObjectURL(new Blob([profile.yaml],{type:'application/yaml'}));a.download=profile.name+'.yaml';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return;
     }
     if(act==='delete'&&!confirm(tr(`Delete profile “${state.profiles[index]}”?`,`删除配置「${state.profiles[index]}」？`)))return;
-    if(act==='start'&&state.settings.transparent&&!confirm(tr('Starting the service redirects new LAN TCP and UDP connections to public IPv4 addresses. PF filters see the local redirect address, so existing destination IP or port restrictions may stop working. Have you reviewed your rules and want to continue?','启动后接管 LAN 公网 IPv4 TCP / UDP 新连接。PF 过滤规则看到的是转发后的本机地址，原有的目的地址或端口限制可能失效。确定已检查策略并继续？')))return;
+    if(act==='start'&&state.settings.transparent&&!confirm(tr('Starting the service redirects new TCP and UDP connections to public IPv4 addresses on selected networks. DNS interception also redirects port 53 if enabled. PF filters see the local redirect address, so existing destination IP or port restrictions may stop working. Have you reviewed your rules and want to continue?','启动后接管所选内网到公网的 IPv4 TCP / UDP 新连接。开启 DNS 接管还会重定向 53 端口。PF 过滤规则看到的是转发后的本机地址，原有的目的地址或端口限制可能失效。确定已检查策略并继续？')))return;
     waiting=setTimeout(()=>notify(tr('Working…','操作进行中…')),600);
-    if(act==='mode'||act==='saveSettings'){
+    if(act==='saveNetwork'){
+      const network=networkDraft();
+      if(!network.interfaces.length)throw Error(tr('Select at least one interface.','请至少选择一个接口。'));
+      if(state.running&&state.settings.transparent&&!confirm(tr('Apply these redirects and restart? Check PF restrictions on every selected interface, including port 1053 for DNS.','确认修改接管规则并重启？请先检查所有已选接口的 PF 限制，包括 DNS 的 1053 端口。')))return;
+      await api('settings',{settings:{...state.settings,network}});
+    }else if(act==='updateProvider'){
+      await api('update_provider',{name:i});await refresh(true);notify(tr('Provider updated','订阅已更新'));return;
+    }else if(act==='checkUpdate'){
+      updates[i]=await api('check_update',{component:i});
+      if(page==='updates')updateView();
+      return;
+    }else if(act==='installUpdate'){
+      const {tag,sha256}=updates[i].update;
+      if(!confirm(tr('Install ','确定安装 ')+(i==='app'?'pfClash ':'Mihomo ')+tag+'?'))return;
+      await api('install_update',{component:i,tag,sha256});updates={};await refresh(true);return;
+    }else if(act==='mode'||act==='saveSettings'){
       const settings={...state.settings};
       if(act==='mode'){
         if(settings.mode===i)return;
         settings.mode=i;
       }else{
+        if(state.running&&!settings.transparent&&$('transparent').checked&&!confirm(tr('Enable PF redirects now? Review destination restrictions for the selected networks first.','将立即启用 PF 重定向，请确认已检查所选内网的目标限制。')))return;
         Object.assign(settings,{transparent:$('transparent').checked,autostart:$('autostart').checked,port:Number($('port').value),level:$('level').value,bypass:$('bypass').value.split(/\s+/).filter(Boolean)});
       }
       await api('settings',{settings});
@@ -281,16 +317,16 @@ document.addEventListener('click',async e=>{
     else if(act==='delay'){const r=await api('delay',{node:i});notify(i+' · '+r.delay+' ms');await refresh(true);return}
     else if(act==='close'){await api('close',{id:i})}
     else await api(act,['activate','delete'].includes(act)?{index}:{});
-    notify(({start:tr('Service started','服务已启动'),stop:tr('Service stopped','服务已停止'),restart:tr('Service restarted','服务已重启'),choose:tr('Proxy changed','已切换节点'),activate:tr('Profile activated','已启用配置'),delete:tr('Profile deleted','已删除配置'),close:tr('Connection closed','已断开连接')})[act]||tr('Settings applied','设置已应用'));
     await refresh(true);
-  }catch(error){warning(error.message);await refresh(true)}
-  finally{clearTimeout(waiting);busy=false;b.disabled=false}
+    notify(({start:tr('Service started','服务已启动'),stop:tr('Service stopped','服务已停止'),restart:tr('Service restarted','服务已重启'),choose:tr('Proxy changed','已切换节点'),activate:tr('Profile activated','已启用配置'),delete:tr('Profile deleted','已删除配置'),close:tr('Connection closed','已断开连接')})[act]||tr('Settings applied','设置已应用'));
+  }catch(error){if(!['saveNetwork','saveSettings','checkUpdate'].includes(act))await refresh(true);warning(error.message)}
+  finally{clearTimeout(waiting);busy=false;b.disabled=false;$('language').disabled=false;$('power').disabled=!!state.upgrade.running}
 });
 $('refresh').innerHTML=icon('refresh');$('refresh').onclick=()=>{warning();refresh(true)};
 $('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'));
 $('language').onclick=()=>{
   if(busy)return;
-  const draft=page==='settings'&&$('port')?{
+  const draft=page==='network'&&$('dnsMode')?networkDraft():page==='settings'&&$('port')?{
     port:$('port').value, level:$('level').value, bypass:$('bypass').value.split('\n'),
     transparent:$('transparent').checked, autostart:$('autostart').checked
   }:undefined;
@@ -304,4 +340,4 @@ setLanguage(['en','zh-CN'].includes(preferred)?preferred:/^zh(?:-|$)/i.test(navi
 window.addEventListener('hashchange',()=>{search='';navigate()});
 window.addEventListener('resize',()=>{if($('plot'))$('plot').innerHTML=chart()});
 navigate();
-setInterval(()=>{if(!document.hidden&&!busy&&!$('editor').open&&['home','logs','connections'].includes(page))refresh()},2000);
+setInterval(()=>{if(!document.hidden&&!busy&&!$('editor').open&&!$('ruleEditor').open&&(['home','logs','connections'].includes(page)||(page==='updates'&&state?.upgrade?.running)))refresh()},2000);

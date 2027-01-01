@@ -18,8 +18,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         http_response_code(400);
         exit(json_encode(['ok' => false, 'error' => $zh ? '请求无效或超过 2 MiB' : 'Invalid request or payload exceeds 2 MiB']));
     }
+    if ((json_decode($payload, true)['action'] ?? '') === 'clients') {
+        exit(json_encode(['ok' => true, 'data' => pfclash_clients()], JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
     // guiconfig.inc validates CSRF before dispatch. No shell or free-form API forwarding.
-    $p = proc_open(['/usr/local/libexec/pfclash/pfclash', 'request', pfclash_lan(), $zh ? 'zh-CN' : 'en'],
+    $p = proc_open(['/usr/local/libexec/pfclash/pfclash', 'request', pfclash_interfaces(), $zh ? 'zh-CN' : 'en'],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'a']], $pipes);
     if (!is_resource($p)) {
         http_response_code(503);

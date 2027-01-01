@@ -67,12 +67,50 @@ ctl status
 cat fs/var/run/pfclash/*.log
 ctl stop
 test -z "$(pfctl -a pfclash -sn)"
-ctl start epair0a
+ifconfig epair create
+ifconfig epair2a 192.168.8.1/24 up
+jail -c name=opt persist vnet vnet.interface=epair2b
+jexec opt ifconfig epair2b 192.168.8.2/24 up
+jexec opt route add default 192.168.8.1
+map='lan=epair0a;opt2=epair2a'
+echo '{"action":"settings","settings":{"port":7890,"level":"info","mode":"rule","transparent":true,"autostart":false,"bypass":[],"network":{"interfaces":["lan","opt2"],"dns":"fake-ip","clients":[{"ip":"192.168.8.2","policy":"DIRECT"}]}}}' | ctl request "$map"
+ctl start "$map" || { cat fs/var/run/pfclash/*.log; exit 3; }
+pfctl -a pfclash -sn
+# Port 8890 is REJECT in the profile. Only the OPT client's explicit DIRECT override can reach it.
+jexec server sh -c 'echo POLICY_REPLY | nc -w 4 -l 8890' > /tmp/opt.rcv &
+sleep 1
+echo OPT_DATA | jexec opt nc -w 3 8.0.0.2 8890 || :
+grep -qx OPT_DATA /tmp/opt.rcv
+# A record for blocked.example. The guest has no upstream DNS or external NIC.
+printf '\022\064\001\000\000\001\000\000\000\000\000\000\007blocked\007example\000\000\001\000\001' | jexec client nc -uw 2 192.168.7.1 53 > /tmp/dns.reply || :
+od -An -tx1 /tmp/dns.reply
+fake=$(tail -c 4 /tmp/dns.reply | od -An -tu1 | awk '{print $1"."$2"."$3"."$4}')
+echo "$fake" | grep '^198\.18\.'
+echo QUERY | jexec client nc -w 2 "$fake" 8111 || :
+sleep 1
+cat fs/var/run/pfclash/*.log
+grep -F 'blocked.example:8111' fs/var/run/pfclash/core.log | grep REJECT
+echo DNS_RETURN_OK
 ctl status
 pkill -TERM -x mihomo
 sleep 1
 ctl status | grep '"running":false'
 test -z "$(pfctl -a pfclash -sn)"
+cp upgrade.sh bundle.tar.gz fs/tmp/
+gzip -1 -c fs/usr/local/libexec/pfclash/mihomo > fs/tmp/core.gz
+upgrade() { chroot /tmp/fs /bin/sh -x /tmp/upgrade.sh "$@"; }
+core_sum=$(sha256 -q fs/tmp/core.gz)
+if upgrade core /tmp/core.gz wrong v1.19.36; then exit 4; fi
+test ! -e fs/usr/local/libexec/pfclash/mihomo.local
+if upgrade core /tmp/core.gz "$core_sum" v0.0.0; then exit 5; fi
+grep -qx restored fs/var/run/pfclash/upgrade.result
+upgrade core /tmp/core.gz "$core_sum" v1.19.36
+grep -qx success fs/var/run/pfclash/upgrade.result
+test -x fs/usr/local/libexec/pfclash/mihomo.local
+upgrade app /tmp/bundle.tar.gz "$(sha256 -q bundle.tar.gz)" v0.2.0
+grep -qx success fs/var/run/pfclash/upgrade.result
+ctl status | grep '"policy":"DIRECT"'
+echo UPGRADE_OK
 chroot /tmp/fs /bin/sh /tmp/pfclash/uninstall.sh
 test ! -e /tmp/fs/usr/local/libexec/pfclash/mihomo
 echo COMPLETE
