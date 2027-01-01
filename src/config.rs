@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 
 pub const CONTROL: &str = "127.0.0.1:19090";
 pub const REDIRECT: u16 = 17893;
-const DEFAULT: &str = "proxy-groups:\n  - name: 默认出口\n    type: select\n    proxies: [DIRECT, REJECT]\nrules:\n  - MATCH,默认出口\n";
+const DEFAULT: &str = "proxy-groups:\n  - name: Default\n    type: select\n    proxies: [DIRECT, REJECT]\nrules:\n  - MATCH,Default\n";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,7 @@ impl Default for State {
             },
             active: 0,
             profiles: vec![Profile {
-                name: "初始配置 · 直连".into(),
+                name: "Direct (default)".into(),
                 yaml: DEFAULT.into(),
             }],
         }
@@ -55,31 +55,45 @@ impl Settings {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.port >= 1024 && ![REDIRECT, 19090].contains(&self.port),
-            "混合端口应在 1024–65535 之间，且不能使用 17893 或 19090"
+            crate::tr(
+                "Mixed port must be between 1024 and 65535. Ports 17893 and 19090 are reserved",
+                "混合端口应在 1024–65535 之间，且不能使用 17893 或 19090"
+            )
         );
         ensure!(
             matches!(self.mode.as_str(), "rule" | "direct" | "global"),
-            "代理模式无效"
+            crate::tr("Invalid proxy mode", "代理模式无效")
         );
         ensure!(
             matches!(
                 self.level.as_str(),
                 "silent" | "error" | "warning" | "info" | "debug"
             ),
-            "日志级别无效"
+            crate::tr("Invalid log level", "日志级别无效")
         );
-        ensure!(self.bypass.len() <= 128, "最多添加 128 个网段");
+        ensure!(
+            self.bypass.len() <= 128,
+            crate::tr("You can add up to 128 networks", "最多添加 128 个网段")
+        );
         for item in &self.bypass {
-            let (ip, bits) = item
-                .split_once('/')
-                .context("绕过地址需使用 IPv4 CIDR 格式")?;
-            let ip: Ipv4Addr = ip.parse().context("绕过地址无效")?;
-            let bits: u32 = bits.parse().context("网段掩码无效")?;
+            let (ip, bits) = item.split_once('/').context(crate::tr(
+                "Enter bypass networks in IPv4 CIDR notation",
+                "绕过地址需使用 IPv4 CIDR 格式",
+            ))?;
+            let ip: Ipv4Addr = ip
+                .parse()
+                .context(crate::tr("Invalid bypass address", "绕过地址无效"))?;
+            let bits: u32 = bits
+                .parse()
+                .context(crate::tr("Invalid network prefix", "网段掩码无效"))?;
             ensure!(
                 (1..=32).contains(&bits)
                     && item == &format!("{ip}/{bits}")
                     && u32::from(ip).trailing_zeros() >= 32 - bits,
-                "请填写规范的 IPv4 网络地址，如 203.0.113.0/24"
+                crate::tr(
+                    "Enter a valid IPv4 network such as 203.0.113.0/24",
+                    "请填写规范的 IPv4 网络地址，如 203.0.113.0/24"
+                )
             );
         }
         Ok(())
@@ -88,7 +102,10 @@ impl Settings {
 
 impl State {
     pub fn profile(&self, index: usize) -> Result<&Profile> {
-        self.profiles.get(index).context("配置不存在，请刷新")
+        self.profiles.get(index).context(crate::tr(
+            "Profile not found. Refresh the page",
+            "配置不存在，请刷新",
+        ))
     }
 
     pub fn render(&self, index: usize, token: &str) -> Result<Vec<u8>> {
@@ -97,21 +114,36 @@ impl State {
             !profile.name.trim().is_empty()
                 && profile.name.chars().count() <= 48
                 && !profile.name.chars().any(char::is_control),
-            "名称应为 1–48 个字符"
+            crate::tr(
+                "Profile names must be 1–48 characters long",
+                "名称应为 1–48 个字符"
+            )
         );
-        ensure!(profile.yaml.len() <= 1024 * 1024, "单份配置不能超过 1 MiB");
+        ensure!(
+            profile.yaml.len() <= 1024 * 1024,
+            crate::tr(
+                "Each profile must be 1 MiB or smaller",
+                "单份配置不能超过 1 MiB"
+            )
+        );
         let settings = &self.settings;
         settings.validate()?;
-        let mut raw: serde_yaml::Value =
-            serde_yaml::from_str(&profile.yaml).context("YAML 语法错误")?;
+        let mut raw: serde_yaml::Value = serde_yaml::from_str(&profile.yaml)
+            .context(crate::tr("Invalid YAML syntax", "YAML 语法错误"))?;
         raw.apply_merge()?;
         let mut input = serde_json::to_value(raw)?;
-        let fields = input.as_object_mut().context("请导入 Clash YAML 配置")?;
+        let fields = input.as_object_mut().context(crate::tr(
+            "Import a Clash YAML profile",
+            "请导入 Clash YAML 配置",
+        ))?;
         ensure!(
             ["proxies", "proxy-providers", "rules", "proxy-groups"]
                 .iter()
                 .any(|key| fields.contains_key(*key)),
-            "未找到节点、策略组或规则"
+            crate::tr(
+                "No proxies, groups or rules found",
+                "未找到节点、策略组或规则"
+            )
         );
         // Build a fresh document. Imported profiles never control local listeners or the management API.
         let mut doc = json!({
@@ -138,35 +170,42 @@ impl State {
             if let Some(providers) = doc.get_mut(key) {
                 for provider in providers
                     .as_object_mut()
-                    .context("订阅列表应为映射")?
+                    .context(crate::tr("Providers must be a mapping", "订阅列表应为映射"))?
                     .values_mut()
                 {
-                    let p = provider.as_object_mut().context("订阅条目格式错误")?;
+                    let p = provider
+                        .as_object_mut()
+                        .context(crate::tr("Invalid provider entry", "订阅条目格式错误"))?;
                     match p.get("type").and_then(Value::as_str) {
                         Some("http") => {
                             ensure!(
                                 p.get("url")
                                     .and_then(Value::as_str)
                                     .is_some_and(|u| u.starts_with("https://")),
-                                "远程提供者必须使用 HTTPS"
+                                crate::tr(
+                                    "Remote providers must use HTTPS",
+                                    "远程提供者必须使用 HTTPS"
+                                )
                             );
                             // Let Mihomo use its URL-based cache key.
                             p.remove("path");
                         }
                         Some("inline") => (),
-                        _ => bail!("仅支持 HTTPS 和 inline 提供者"),
+                        _ => bail!(crate::tr(
+                            "Only HTTPS and inline providers are supported",
+                            "仅支持 HTTPS 和 inline 提供者"
+                        )),
                     }
                 }
             }
         }
         if doc.get("rules").is_none() {
             if doc.get("proxy-groups").is_none() {
-                doc["proxy-groups"] =
-                    json!([{"name":"节点选择","type":"select","include-all":true}]);
+                doc["proxy-groups"] = json!([{"name":"Proxy","type":"select","include-all":true}]);
             }
             let name = doc["proxy-groups"][0]["name"]
                 .as_str()
-                .context("缺少可用策略组")?;
+                .context(crate::tr("No usable proxy group found", "缺少可用策略组"))?;
             doc["rules"] = json!([format!("MATCH,{name}")]);
         }
         Ok(serde_json::to_vec(&doc)?)

@@ -39,7 +39,7 @@ iso.write_bytes(data)
 del data
 
 with tarfile.open(work / 'lab.tar', 'w') as f:
-    f.add('dist/pfclash-0.1.0-amd64.tar.gz', 'bundle.tar.gz')
+    f.add('dist/pfclash-0.1.1-amd64.tar.gz', 'bundle.tar.gz')
     f.add(work / 'usr/local/sbin/pkg-static', 'pkg-static')
     content = Path('tests/guest.sh.in').read_bytes().replace(b'\r\n', b'\n')
     info = tarfile.TarInfo('test.sh')

@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const shapes = {
+ globe:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M2 12h20 M12 2Q3 12 12 22Q21 12 12 2',
  home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  groups:'M5 16V9a7 7 0 0 1 14 0v7 M2 13h6v7H4q-2 0-2-2z M16 13h6v5q0 2-2 2h-4z M19 20q0 2-7 2',
  profiles:'M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
@@ -17,10 +18,27 @@ const shapes = {
  chip:'M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3'
 };
 const icon=(name,size=18)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none" aria-hidden="true"><path d="${shapes[name]}"/></svg>`;
-const pages={home:'概览',groups:'代理组',profiles:'配置文件',connections:'连接',rules:'规则',logs:'日志',settings:'设置'};
-const modes={rule:'规则',global:'全局',direct:'直连'};
+let language,pages,modes;
+const tr=(en,zh)=>language==='zh-CN'?zh:en;
+const labels=[...document.querySelectorAll('[data-zh]')].map(el=>[el,el.textContent]);
+const hints=[...document.querySelectorAll('[data-zh-placeholder]')].map(el=>[el,el.placeholder]);
+const aria=[...document.querySelectorAll('[data-zh-label]')].map(el=>[el,el.getAttribute('aria-label')]);
+
+function setLanguage(locale){
+  language=locale;
+  document.documentElement.lang=language;
+  for(const [el,en] of labels)el.textContent=tr(en,el.dataset.zh);
+  for(const [el,en] of hints)el.placeholder=tr(en,el.dataset.zhPlaceholder);
+  for(const [el,en] of aria)el.setAttribute('aria-label',tr(en,el.dataset.zhLabel));
+  pages={home:tr('Overview','概览'),groups:tr('Proxies','代理组'),profiles:tr('Profiles','配置文件'),connections:tr('Connections','连接'),rules:tr('Rules','规则'),logs:tr('Logs','日志'),settings:tr('Settings','设置')};
+  modes={rule:tr('Rule','规则'),global:tr('Global','全局'),direct:tr('Direct','直连')};
+  $('language').lang=tr('zh-CN','en');
+  $('language').innerHTML=icon('globe')+tr('简体中文','English');
+  $('back').innerHTML=icon('back')+tr('Back to pfSense','返回 pfSense');
+  theme(localStorage.getItem('pfclash-theme')==='dark');
+}
 let state,page,busy=false,polling=false,previous,samples=[],noticeTimer,editIndex,source,search='',revision=0;
-const elapsed=s=>s<60?s+' 秒':s<3600?Math.floor(s/60)+' 分钟':Math.floor(s/3600)+' 小时 '+Math.floor(s%3600/60)+' 分钟';
+const elapsed=s=>s<60?s+tr(' s',' 秒'):s<3600?Math.floor(s/60)+tr(' min',' 分钟'):Math.floor(s/3600)+tr(' h ',' 小时 ')+Math.floor(s%3600/60)+tr(' min',' 分钟');
 const num=(n=0)=>{let i=0;while(n>=1024&&i<4){n/=1024;i++}return [n.toFixed(n<10&&i?1:0),['B','KB','MB','GB','TB'][i]]};
 const bytes=n=>num(n).join(' ');
 const empty=text=>`<div class="empty">${icon('connections',30)}${esc(text)}</div>`;
@@ -33,18 +51,19 @@ function warning(msg=''){$('warn').textContent=msg;$('warn').hidden=!msg}
 async function api(action,data={}){
   const body=new FormData();
   body.set('__csrf_magic',window.csrfMagicToken||'');
+  body.set('language',language);
   body.set('payload',JSON.stringify({action,...data}));
   const response=await fetch(location.pathname,{method:'POST',body,cache:'no-store',credentials:'same-origin'});
   let result;
-  try{result=await response.json()}catch{throw Error('请刷新页面并重新登录 pfSense') }
-  if(!result.ok)throw Error(result.error||'操作失败');
+  try{result=await response.json()}catch{throw Error(tr('Refresh the page and sign back in to pfSense.','请刷新页面并重新登录 pfSense')) }
+  if(!result.ok)throw Error(result.error||tr('Operation failed','操作失败'));
   return result.data;
 }
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark);
   localStorage.setItem('pfclash-theme',dark?'dark':'light');
-  $('theme').innerHTML=icon(dark?'sun':'moon')+'<span>'+(dark?'浅色模式':'深色模式')+'</span>';
-  $('theme').ariaLabel=dark?'浅色模式':'深色模式';
+  $('theme').innerHTML=icon(dark?'sun':'moon')+'<span>'+(dark?tr('Light mode','浅色模式'):tr('Dark mode','深色模式'))+'</span>';
+  $('theme').ariaLabel=dark?tr('Light mode','浅色模式'):tr('Dark mode','深色模式');
 }
 function chart(channel){
   const mini=channel!==undefined;
@@ -59,7 +78,7 @@ function chart(channel){
       const y=top+(bottom-top)*i/4;
       lines+=`<path d="M${left} ${y}H${right}" stroke="var(--line)" stroke-dasharray="4 4"/><text x="0" y="${y+4}">${bytes(max*(4-i)/4)}/s</text>`;
       const x=left+(right-left)*i/4;
-      lines+=`<text x="${x}" y="${h-2}" text-anchor="${i===4?'end':i?'middle':'start'}">${i===4?'现在':(60-i*15)+'s'}</text>`;
+      lines+=`<text x="${x}" y="${h-2}" text-anchor="${i===4?'end':i?'middle':'start'}">${i===4?tr('Now','现在'):(60-i*15)+'s'}</text>`;
     }
   }
   for(const i of series){
@@ -83,23 +102,23 @@ function sample(s){
 }
 function home(){
   const t=state.traffic||{},cfg=state.settings,info=state.info;
-  const metrics=['下载速度','上传速度','活跃连接'].map((label,i)=>{
+  const metrics=[tr('Download','下载速度'),tr('Upload','上传速度'),tr('Connections','活跃连接')].map((label,i)=>{
     const [n,u]=num(samples.at(-1)[i]);
-    const value=i===2?(t.count||0):n, unit=i===2?'条':u+'/s';
-    const note=i===2?'总流量 '+bytes((t.down||0)+(t.up||0)):'累计'+(i?'上传 ':'下载 ')+bytes(i?t.up:t.down);
+    const value=i===2?(t.count||0):n, unit=i===2?tr('','条'):u+'/s';
+    const note=i===2?tr('Total ','总流量 ')+bytes((t.down||0)+(t.up||0)):(i?tr('Uploaded ','累计上传 '):tr('Downloaded ','累计下载 '))+bytes(i?t.up:t.down);
     return `<section class="card metric"><div><span class="icon">${icon(['down','up','connections'][i],20)}</span>${label}</div><div class="value"><b>${value}</b>${unit}</div><small>${note}</small><div class="spark">${chart(i)}</div></section>`;
   }).join('');
   const fact=(ico,k,v)=>`<div class="row"><span class="inline">${icon(ico,16)}${k}</span>${v}</div>`;
   $('view').innerHTML=`<div class="grid metrics">${metrics}</div>
-    <div class="grid dashboard"><section class="card chart"><div class="row"><h2>实时流量</h2><div class="keys"><span class="key">下载</span><span class="key">上传</span></div></div><div id="plot" role="img" aria-label="过去 60 秒上传和下载速率"></div></section>
-    <section class="card"><div class="row"><h2>代理模式</h2><a href="#settings" class="text-btn">设置 ${icon('right',13)}</a></div>
+    <div class="grid dashboard"><section class="card chart"><div class="row"><h2>${tr('Live traffic','实时流量')}</h2><div class="keys"><span class="key">${tr('Download','下载')}</span><span class="key">${tr('Upload','上传')}</span></div></div><div id="plot" role="img" aria-label="${tr('Download and upload rates over the past 60 seconds','过去 60 秒上传和下载速率')}"></div></section>
+    <section class="card"><div class="row"><h2>${tr('Proxy mode','代理模式')}</h2><a href="#settings" class="text-btn">${tr('Settings','设置')} ${icon('right',13)}</a></div>
     <div class="seg">${Object.keys(modes).map(m=>btn('mode',modes[m],m,m===cfg.mode?'on':'')).join('')}</div>
-    <div class="facts">${fact('profiles','当前配置',btn('profiles','<span class="truncate">'+esc(state.profiles[state.active])+'</span>','','text-btn'))}
-    ${fact('lan','LAN 分流','<b class="'+(info?.transparent?'on':'')+'">'+(info?.transparent?esc(info.lan)+' · 已接管':cfg.transparent?'启动后接管':'未启用')+'</b>')}
-    ${fact('port','混合端口','<b>'+cfg.port+'</b>')}
-    ${fact('chip','Mihomo','<b>'+esc(info?.version||'未运行')+'</b>')}
-    ${fact('clock','运行时间','<b>'+(info?elapsed(Math.max(0,Math.floor(Date.now()/1000)-info.since)):'—')+'</b>')}</div></section></div>
-    <section class="card"><div class="row"><h2>当前连接</h2><a class="text-btn" href="#connections">查看全部 ${icon('right',13)}</a></div><div id="live"></div></section>`;
+    <div class="facts">${fact('profiles',tr('Profile','当前配置'),btn('profiles','<span class="truncate">'+esc(state.profiles[state.active])+'</span>','','text-btn'))}
+    ${fact('lan',tr('LAN routing','LAN 分流'),'<b class="'+(info?.transparent?'on':'')+'">'+(info?.transparent?esc(info.lan)+tr(' · Active',' · 已接管'):cfg.transparent?tr('On when running','启动后接管'):tr('Disabled','未启用'))+'</b>')}
+    ${fact('port',tr('Mixed port','混合端口'),'<b>'+cfg.port+'</b>')}
+    ${fact('chip','Mihomo','<b>'+esc(info?.version||tr('Stopped','未运行'))+'</b>')}
+    ${fact('clock',tr('Uptime','运行时间'),'<b>'+(info?elapsed(Math.max(0,Math.floor(Date.now()/1000)-info.since)):'—')+'</b>')}</div></section></div>
+    <section class="card"><div class="row"><h2>${tr('Recent connections','当前连接')}</h2><a class="text-btn" href="#connections">${tr('View all','查看全部')} ${icon('right',13)}</a></div><div id="live"></div></section>`;
   $('plot').innerHTML=chart();
 }
 function table(head,rows){
@@ -109,46 +128,46 @@ function connections(data,brief=false){
   const rows=(data.connections||[]).filter(c=>!search||brief||JSON.stringify(c).toLowerCase().includes(search)).sort((a,b)=>Date.parse(b.start)-Date.parse(a.start)).slice(0,brief?4:300).map(c=>{
     const m=c.metadata||{};
     const row=[esc((m.host||m.sniffHost||m.destinationIP||'—')+':'+m.destinationPort),esc((m.network||'').toUpperCase()),esc(c.rule),esc(c.chains?.join(' ← ')),bytes(c.download),bytes(c.upload)];
-    if(!brief)row.push(btn('close','断开',c.id,'text-btn danger'));
+    if(!brief)row.push(btn('close',tr('Disconnect','断开'),c.id,'text-btn danger'));
     return row;
   });
-  const head=['目标地址','协议','匹配规则','代理链','下载','上传'];
-  if(!brief)head.push('操作');
-  $('live').innerHTML=rows.length?table(head,rows):empty(state.running?'暂无匹配的连接':'服务已停止，启动后可查看实时连接');
+  const head=[tr('Destination','目标地址'),tr('Protocol','协议'),tr('Rule','匹配规则'),tr('Proxy chain','代理链'),tr('Download','下载'),tr('Upload','上传')];
+  if(!brief)head.push(tr('Actions','操作'));
+  $('live').innerHTML=rows.length?table(head,rows):empty(state.running?tr('No matching connections','暂无匹配的连接'):tr('Start the service to see live connections.','服务已停止，启动后可查看实时连接'));
 }
 function groups(data){
   const proxies=data.proxies||{};
   const grouped=Object.values(proxies).filter(p=>Array.isArray(p.all)&&!p.hidden);
   grouped.sort((a,b)=>(Number(b.name==='GLOBAL')-Number(a.name==='GLOBAL'))*(state.settings.mode==='global'?1:-1));
-  $('view').innerHTML=grouped.map(p=>`<section class="card group"><div class="row"><div class="inline"><h2>${esc(p.name)}</h2><span class="tag">${esc(p.type)}</span></div><span class="muted">${p.all.length} 个选项</span></div>
+  $('view').innerHTML=grouped.map(p=>`<section class="card group"><div class="row"><div class="inline"><h2>${esc(p.name)}</h2><span class="tag">${esc(p.type)}</span></div><span class="muted">${p.all.length} ${tr(p.all.length===1?'option':'options','个选项')}</span></div>
     <div class="grid">${p.all.map(name=>{
       const node=proxies[name]||{},ms=node.history?.at(-1)?.delay;
-      return `<div class="node ${name===p.now?'on':''}"><button ${p.type==='Selector'?'':'disabled'} data-do="choose" data-group="${esc(p.name)}" data-i="${esc(name)}"><div class="truncate">${name===p.now?'✓ ':''}${esc(name)}</div><small>${esc(node.type||'订阅节点')}</small></button>${['REJECT','REJECT-DROP'].includes(name)?'':btn('delay',ms?esc(ms)+' ms':icon('bolt',16)+' 测速',name,'text-btn')}</div>`;
-    }).join('')}</div></section>`).join('')||empty('当前配置中没有代理组');
+      return `<div class="node ${name===p.now?'on':''}"><button ${p.type==='Selector'?'':'disabled'} data-do="choose" data-group="${esc(p.name)}" data-i="${esc(name)}"><div class="truncate">${name===p.now?'✓ ':''}${esc(name)}</div><small>${esc(node.type||tr('Provider proxy','订阅节点'))}</small></button>${['REJECT','REJECT-DROP'].includes(name)?'':btn('delay',ms?esc(ms)+' ms':icon('bolt',16)+tr(' Test',' 测速'),name,'text-btn')}</div>`;
+    }).join('')}</div></section>`).join('')||empty(tr('This profile has no proxy groups.','当前配置中没有代理组'));
 }
 function profiles(){
-  $('view').innerHTML=`<div class="row"><span class="muted">共 ${state.profiles.length} 个配置 · 支持本地 YAML 和 HTTPS 节点订阅</span>${btn('new',icon('plus')+'添加配置','','solid')}</div><div class="grid two">`+state.profiles.map((p,i)=>
-    `<section class="card ${i===state.active?'selected':''}"><div class="row"><h2 class="truncate">${icon('profiles')} ${esc(p)}</h2>${i===state.active?'<span class="pill online">使用中</span>':''}</div>
-    <div class="actions">${i===state.active?'':btn('activate','启用',i,'solid')}${btn('edit','编辑',i)}${btn('export','导出',i)}${i===state.active?'':btn('delete','删除',i,'danger')}</div></section>`).join('')+'</div>';
+  $('view').innerHTML=`<div class="row"><span class="muted">${tr(`${state.profiles.length} ${state.profiles.length===1?'profile':'profiles'} · YAML or HTTPS subscription`,`共 ${state.profiles.length} 个配置 · 支持本地 YAML 和 HTTPS 节点订阅`)}</span>${btn('new',icon('plus')+tr('Add profile','添加配置'),'','solid')}</div><div class="grid two">`+state.profiles.map((p,i)=>
+    `<section class="card ${i===state.active?'selected':''}"><div class="row"><h2 class="truncate">${icon('profiles')} ${esc(p)}</h2>${i===state.active?'<span class="pill online">'+tr('Active','使用中')+'</span>':''}</div>
+    <div class="actions">${i===state.active?'':btn('activate',tr('Activate','启用'),i,'solid')}${btn('edit',tr('Edit','编辑'),i)}${btn('export',tr('Export','导出'),i)}${i===state.active?'':btn('delete',tr('Delete','删除'),i,'danger')}</div></section>`).join('')+'</div>';
 }
-function settings(){
-  const s=state.settings;
+function settings(s=state.settings){
+  const lan=esc(state.lan||'LAN');
   const control=(name,note,field)=>`<div class="row control"><div><h3>${name}</h3><p class="muted">${note}</p></div>${field}</div>`;
   const toggle=(id,label)=>`<input aria-label="${label}" type="checkbox" id="${id}" ${s[id]?'checked':''}>`;
   $('view').innerHTML=`<section class="card">
-    ${control('LAN 透明分流','接管 '+esc(state.lan||'LAN')+' 的公网 IPv4 TCP / UDP 新连接。DNS、IPv6 和内网沿用原路径。',toggle('transparent','LAN 透明分流'))}
-    ${control('开机启动','pfSense 启动或重新同步软件包时运行服务。',toggle('autostart','开机启动'))}
-    ${control('混合端口','仅在 127.0.0.1 上提供 HTTP 和 SOCKS5。','<input id="port" type="number" min="1024" max="65535" value="'+s.port+'" aria-label="混合端口">')}
-    ${control('日志级别','调试日志可能包含访问记录。','<select id="level" aria-label="日志级别">'+['silent','error','warning','info','debug'].map(l=>'<option '+(l===s.level?'selected':'')+'>'+l+'</option>').join('')+'</select>')}
-    ${control('额外绕过的目标网段','每行填写一个 IPv4 CIDR。这些目标不经过 Clash，适合内部 VPN 路由。','<textarea id="bypass" rows="3" aria-label="绕过网段" placeholder="203.0.113.0/24">'+esc(s.bypass.join('\n'))+'</textarea>')}
-    <div class="actions">${btn('saveSettings','保存设置','','solid')}${state.running?btn('restart',icon('refresh')+'重启服务'):''}</div></section>
-    <p class="muted">pfClash v${esc(state.manager)} · 应用网络设置会重启运行中的服务，现有连接可能中断。</p>`;
+    ${control(tr('Transparent LAN routing','LAN 透明分流'),tr(`Route new TCP and UDP connections from ${lan} to public IPv4 addresses through Mihomo. Port 53, IPv6 and private networks bypass it.`,`接管 ${lan} 的公网 IPv4 TCP / UDP 新连接。DNS、IPv6 和内网沿用原路径。`),toggle('transparent',tr('Transparent LAN routing','LAN 透明分流')))}
+    ${control(tr('Start on boot','开机启动'),tr('Start the service when pfSense boots or resyncs packages.','pfSense 启动或重新同步软件包时运行服务。'),toggle('autostart',tr('Start on boot','开机启动')))}
+    ${control(tr('Mixed port','混合端口'),tr('Listen for HTTP and SOCKS5 on 127.0.0.1 only.','仅在 127.0.0.1 上提供 HTTP 和 SOCKS5。'),'<input id="port" type="number" min="1024" max="65535" value="'+s.port+'" aria-label="'+tr('Mixed port','混合端口')+'">')}
+    ${control(tr('Log level','日志级别'),tr('Debug logs may include browsing activity.','调试日志可能包含访问记录。'),'<select id="level" aria-label="'+tr('Log level','日志级别')+'">'+['silent','error','warning','info','debug'].map(l=>'<option '+(l===s.level?'selected':'')+'>'+l+'</option>').join('')+'</select>')}
+    ${control(tr('Additional bypass networks','额外绕过的目标网段'),tr('Enter one IPv4 CIDR per line. Traffic to these networks bypasses Clash. Use this for internal VPN routes.','每行填写一个 IPv4 CIDR。这些目标不经过 Clash，适合内部 VPN 路由。'),'<textarea id="bypass" rows="3" aria-label="'+tr('Bypass networks','绕过网段')+'" placeholder="203.0.113.0/24">'+esc(s.bypass.join('\n'))+'</textarea>')}
+    <div class="actions">${btn('saveSettings',tr('Save settings','保存设置'),'','solid')}${state.running?btn('restart',icon('refresh')+tr('Restart service','重启服务')):''}</div></section>
+    <p class="muted">pfClash v${esc(state.manager)} · ${tr('Changing network settings restarts the service if running and may interrupt connections.','应用网络设置会重启运行中的服务，现有连接可能中断。')}</p>`;
 }
 function rules(data){
   const rows=(data.rules||[]).filter(r=>!search||JSON.stringify(r).toLowerCase().includes(search)).slice(0,500).map(r=>[esc(r.index+1),esc(r.type),esc(r.payload||'—'),esc(r.proxy),esc(r.extra?.hitCount||0)]);
-  $('live').innerHTML=rows.length?table(['顺序','类型','匹配条件','策略','命中次数'],rows):empty('没有匹配的规则');
+  $('live').innerHTML=rows.length?table([tr('Order','顺序'),tr('Type','类型'),tr('Pattern','匹配条件'),tr('Policy','策略'),tr('Hits','命中次数')],rows):empty(tr('No matching rules','没有匹配的规则'));
 }
-async function refresh(force=false){
+async function refresh(force=false,draft){
   if(polling&&!force)return;
   const id=++revision;
   polling=true;
@@ -156,34 +175,34 @@ async function refresh(force=false){
     const s=await api('status');
     if(id!==revision)return;
     state=s;sample(s);
-    $('health').textContent=s.traffic?'运行中':s.running?'连接内核中':'已停止';
+    $('health').textContent=s.traffic?tr('Running','运行中'):s.running?tr('Starting','连接内核中'):tr('Stopped','已停止');
     $('health').className='pill'+(s.traffic?' online':'');
     $('power').disabled=false;$('power').className=s.running?'danger':'solid';
-    $('power').innerHTML=icon('power')+(s.running?'停止服务':'启动服务');
+    $('power').innerHTML=icon('power')+(s.running?tr('Stop service','停止服务'):tr('Start service','启动服务'));
     $('power').dataset.do=s.running?'stop':'start';
     const stopped=!s.traffic;
     if(page==='home')home();
     if(page==='profiles'){profiles();return}
-    if(page==='settings'){if(force)settings();return}
+    if(page==='settings'){if(force)settings(draft);return}
     if(page==='logs'){
       const data=await api('logs');
       if(id!==revision)return;
-      if(force)$('view').innerHTML='<section class="card"><div class="row"><h2>内核运行日志</h2><label class="check"><input type="checkbox" id="follow" checked> 跟随最新</label></div><pre id="log"></pre></section>';
+      if(force)$('view').innerHTML='<section class="card"><div class="row"><h2>'+tr('Mihomo logs','内核运行日志')+'</h2><label class="check"><input type="checkbox" id="follow" checked> '+tr('Auto-scroll','跟随最新')+'</label></div><pre id="log"></pre></section>';
       if($('log')&&($('follow').checked||force)){
-        $('log').textContent=data.log||'暂无日志';$('log').scrollTop=$('log').scrollHeight;
+        $('log').textContent=data.log||tr('No logs yet','暂无日志');$('log').scrollTop=$('log').scrollHeight;
       }
       return;
     }
     if(stopped){
       if(page==='home')connections({},true);
-      else $('view').innerHTML='<div class="card">'+empty('请先启动服务')+'</div>';
+      else $('view').innerHTML='<div class="card">'+empty(tr('Start the service to view this page.','请先启动服务'))+'</div>';
       return;
     }
     if(page==='groups'){const r=await api('groups');if(id===revision)groups(r);return}
     const data=page==='home'?s:await api(page);
     if(id!==revision)return;
     if(page!=='home'&&(force||!$('filter'))){
-      $('view').innerHTML=`<section class="card"><div class="row"><h2>${page==='rules'?'路由规则 · 最多显示 500 条':'实时连接 · 最近 300 条'}</h2><input id="filter" placeholder="搜索" aria-label="搜索"></div><div id="live"></div></section>`;
+      $('view').innerHTML=`<section class="card"><div class="row"><h2>${page==='rules'?tr('Routing rules · Up to 500','路由规则 · 最多显示 500 条'):tr('Connections · Latest 300','实时连接 · 最近 300 条')}</h2><input id="filter" placeholder="${tr('Search','搜索')}" aria-label="${tr('Search','搜索')}"></div><div id="live"></div></section>`;
       $('filter').value=search;
       $('filter').oninput=()=>{search=$('filter').value.toLowerCase();refresh()};
     }
@@ -191,12 +210,12 @@ async function refresh(force=false){
   }catch(e){if(id===revision)warning(e.message)}
   finally{if(id===revision)polling=false}
 }
-function navigate(){
+function navigate(draft){
   const key=location.hash.slice(1);
   page=Object.hasOwn(pages,key)?key:'home';
-  search='';warning();$('title').textContent=pages[page];
+  warning();$('title').textContent=pages[page];
   $('nav').innerHTML=Object.entries(pages).map(([k,v])=>`<a class="${page===k?'on':''}" href="#${k}">${icon(k,19)}${v}</a>`).join('');
-  $('view').innerHTML='<p class="muted">正在读取…</p>';refresh(true);
+  $('view').innerHTML='<p class="muted">'+tr('Loading…','正在读取…')+'</p>';refresh(true,draft);
 }
 function setSource(value){
   source=value;$('yamlArea').hidden=value!=='yaml';$('urlArea').hidden=value!=='url';
@@ -205,30 +224,31 @@ function setSource(value){
 }
 async function edit(index){
   const data=index===null?{name:'',yaml:''}:await api('profile',{index});
-  editIndex=index;$('editTitle').textContent=index===null?'添加配置':'编辑配置';
+  editIndex=index;$('editTitle').textContent=index===null?tr('Add profile','添加配置'):tr('Edit profile','编辑配置');
   $('profileName').value=data.name;$('yaml').value=data.yaml;$('file').value='';$('providerUrl').value='';
   $('activate').checked=index===null||index===state.active;$('activate').disabled=index===state.active;
   $('sources').hidden=index!==null;$('editError').textContent='';setSource('yaml');$('editor').showModal();
 }
 $('file').onchange=async()=>{
   const f=$('file').files[0];if(!f)return;
-  if(f.size>1048576){$('editError').textContent='文件超过 1 MiB';return}
+  if(f.size>1048576){$('editError').textContent=tr('File exceeds 1 MiB','文件超过 1 MiB');return}
   $('yaml').value=await f.text();if(!$('profileName').value)$('profileName').value=f.name.replace(/\.ya?ml$/i,'');
 };
 $('cancel').onclick=()=>$('editor').close();
 $('sources').onclick=e=>{if(e.target.dataset.source)setSource(e.target.dataset.source)};
 $('editForm').onsubmit=async e=>{
   e.preventDefault();if(busy)return;
-  const submit=e.submitter;busy=true;submit.disabled=true;$('editError').textContent='正在校验配置…';
+  const submit=e.submitter;busy=true;submit.disabled=true;$('editError').textContent=tr('Validating profile…','正在校验配置…');
   try{
     let yaml=$('yaml').value;
     if(source==='url'){
       const url=new URL($('providerUrl').value);
-      if(url.protocol!=='https:')throw Error('仅支持 HTTPS 地址');
-      yaml='proxy-providers:\n  subscription:\n    type: http\n    url: '+JSON.stringify(url.href)+'\n    interval: 3600\nproxy-groups:\n  - name: 节点选择\n    type: select\n    use: [subscription]\nrules:\n  - MATCH,节点选择\n';
+      if(url.protocol!=='https:')throw Error(tr('Only HTTPS URLs are supported.','仅支持 HTTPS 地址'));
+      const group=tr('Proxy','节点选择');
+      yaml='proxy-providers:\n  subscription:\n    type: http\n    url: '+JSON.stringify(url.href)+'\n    interval: 3600\nproxy-groups:\n  - name: '+group+'\n    type: select\n    use: [subscription]\nrules:\n  - MATCH,'+group+'\n';
     }
     await api('save',{index:editIndex,profile:{name:$('profileName').value.trim(),yaml},activate:$('activate').checked});
-    $('editor').close();notify('配置已保存');await refresh(true);
+    $('editor').close();notify(tr('Profile saved','配置已保存'));await refresh(true);
   }catch(error){$('editError').textContent=error.message}
   finally{busy=false;submit.disabled=false}
 };
@@ -245,9 +265,9 @@ document.addEventListener('click',async e=>{
       const profile=await api('profile',{index}),a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob([profile.yaml],{type:'application/yaml'}));a.download=profile.name+'.yaml';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);return;
     }
-    if(act==='delete'&&!confirm('删除配置「'+state.profiles[index]+'」？'))return;
-    if(act==='start'&&state.settings.transparent&&!confirm('启动后接管 LAN 公网 IPv4 TCP / UDP 新连接。PF 过滤规则看到的是转发后的本机地址，原有的目的地址或端口限制可能失效。确定已检查策略并继续？'))return;
-    waiting=setTimeout(()=>notify('操作进行中…'),600);
+    if(act==='delete'&&!confirm(tr(`Delete profile “${state.profiles[index]}”?`,`删除配置「${state.profiles[index]}」？`)))return;
+    if(act==='start'&&state.settings.transparent&&!confirm(tr('Starting the service redirects new LAN TCP and UDP connections to public IPv4 addresses. PF filters see the local redirect address, so existing destination IP or port restrictions may stop working. Have you reviewed your rules and want to continue?','启动后接管 LAN 公网 IPv4 TCP / UDP 新连接。PF 过滤规则看到的是转发后的本机地址，原有的目的地址或端口限制可能失效。确定已检查策略并继续？')))return;
+    waiting=setTimeout(()=>notify(tr('Working…','操作进行中…')),600);
     if(act==='mode'||act==='saveSettings'){
       const settings={...state.settings};
       if(act==='mode'){
@@ -261,16 +281,27 @@ document.addEventListener('click',async e=>{
     else if(act==='delay'){const r=await api('delay',{node:i});notify(i+' · '+r.delay+' ms');await refresh(true);return}
     else if(act==='close'){await api('close',{id:i})}
     else await api(act,['activate','delete'].includes(act)?{index}:{});
-    notify(({start:'服务已启动',stop:'服务已停止',restart:'服务已重启',choose:'已切换节点',activate:'已启用配置',delete:'已删除配置',close:'已断开连接'})[act]||'设置已应用');
+    notify(({start:tr('Service started','服务已启动'),stop:tr('Service stopped','服务已停止'),restart:tr('Service restarted','服务已重启'),choose:tr('Proxy changed','已切换节点'),activate:tr('Profile activated','已启用配置'),delete:tr('Profile deleted','已删除配置'),close:tr('Connection closed','已断开连接')})[act]||tr('Settings applied','设置已应用'));
     await refresh(true);
   }catch(error){warning(error.message);await refresh(true)}
   finally{clearTimeout(waiting);busy=false;b.disabled=false}
 });
 $('refresh').innerHTML=icon('refresh');$('refresh').onclick=()=>{warning();refresh(true)};
-$('back').innerHTML=icon('back')+'返回 pfSense';
 $('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'));
-theme(localStorage.getItem('pfclash-theme')==='dark');
-window.addEventListener('hashchange',navigate);
+$('language').onclick=()=>{
+  if(busy)return;
+  const draft=page==='settings'&&$('port')?{
+    port:$('port').value, level:$('level').value, bypass:$('bypass').value.split('\n'),
+    transparent:$('transparent').checked, autostart:$('autostart').checked
+  }:undefined;
+  $('notice').hidden=true;
+  setLanguage(tr('zh-CN','en'));
+  localStorage.setItem('pfclash-language',language);
+  navigate(draft);
+};
+const preferred=localStorage.getItem('pfclash-language');
+setLanguage(['en','zh-CN'].includes(preferred)?preferred:/^zh(?:-|$)/i.test(navigator.language)?'zh-CN':'en');
+window.addEventListener('hashchange',()=>{search='';navigate()});
 window.addEventListener('resize',()=>{if($('plot'))$('plot').innerHTML=chart()});
 navigate();
 setInterval(()=>{if(!document.hidden&&!busy&&!$('editor').open&&['home','logs','connections'].includes(page))refresh()},2000);

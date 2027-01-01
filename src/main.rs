@@ -12,6 +12,13 @@ use serde_json::{Value, json};
 use service::Service;
 use std::io::Read;
 
+// PHP launches one process per request. CLI commands and worker logs default to English.
+fn tr(en: &'static str, zh: &'static str) -> &'static str {
+    static CHINESE: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::args_os().nth(3).is_some_and(|arg| arg == "zh-CN"));
+    if *CHINESE { zh } else { en }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
@@ -58,7 +65,13 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
         Status | Logs | Groups | Connections | Rules | Profile { .. } | Delay { .. } => None,
         _ => {
             let lock = svc.lock("action.lock")?;
-            ensure!(lock.try_lock().is_ok(), "另一项操作正在进行，请稍后重试");
+            ensure!(
+                lock.try_lock().is_ok(),
+                tr(
+                    "Another operation is in progress. Try again shortly",
+                    "另一项操作正在进行，请稍后重试"
+                )
+            );
             Some(lock)
         }
     };
@@ -115,7 +128,10 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
                 next.profiles[i] = profile;
                 i
             } else {
-                ensure!(next.profiles.len() < 24, "最多保存 24 个配置");
+                ensure!(
+                    next.profiles.len() < 24,
+                    tr("You can save up to 24 profiles", "最多保存 24 个配置")
+                );
                 next.profiles.push(profile);
                 next.profiles.len() - 1
             };
@@ -131,7 +147,10 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
             svc.commit(&state, &next, lan, true)?;
         }
         Delete { index } => {
-            ensure!(index != state.active, "不能删除当前配置");
+            ensure!(
+                index != state.active,
+                tr("Cannot delete the active profile", "不能删除当前配置")
+            );
             state.profile(index)?;
             next.profiles.remove(index);
             if index < next.active {
@@ -177,7 +196,10 @@ fn run() -> Result<Value> {
             std::io::stdin()
                 .take(2 * 1024 * 1024 + 1)
                 .read_to_end(&mut buf)?;
-            ensure!(buf.len() <= 2 * 1024 * 1024, "请求过大");
+            ensure!(
+                buf.len() <= 2 * 1024 * 1024,
+                tr("Request too large", "请求过大")
+            );
             serde_json::from_slice(&buf)?
         }
         _ => bail!("pfclash start|stop|restart|boot|status|request [LAN interface]"),

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -9,32 +9,32 @@
 <body>
 <aside>
   <div class="brand"><svg width="39" height="39" viewBox="0 0 40 40" aria-hidden="true"><path fill="#255cec" d="M2 16 37 3 25 38 18 22Z"/><path fill="#93cafa" d="m2 16 16 6L37 3Z"/><path fill="#173cbd" d="m18 22 7 16-13-10Z"/></svg><div>Clash<small>for pfSense</small></div></div>
-  <nav aria-label="主导航" id="nav"></nav>
-  <div class="foot"><button id="theme"></button><a href="/index.php" id="back">返回 pfSense</a></div>
+  <nav aria-label="Main navigation" data-zh-label="主导航" id="nav"></nav>
+  <div class="foot"><button id="language"></button><button id="theme"></button><a href="/index.php" id="back">Back to pfSense</a></div>
 </aside>
 <main>
-  <header><h1 id="title">概览</h1><span id="health" class="pill">连接中</span><div class="grow"></div>
-    <button id="refresh" class="icon-btn" aria-label="刷新"></button>
-    <button id="power" class="solid" disabled>启动服务</button>
+  <header><h1 id="title" data-zh="概览">Overview</h1><span id="health" class="pill" data-zh="连接中">Connecting</span><div class="grow"></div>
+    <button id="refresh" class="icon-btn" aria-label="Refresh" data-zh-label="刷新"></button>
+    <button id="power" class="solid" disabled data-zh="启动服务">Start service</button>
   </header>
   <div id="warn" hidden></div>
   <div id="view"></div>
 </main>
 <dialog id="editor"><form id="editForm">
-  <div class="row"><h2 id="editTitle">添加配置</h2><button type="button" class="icon-btn" id="cancel" aria-label="关闭">×</button></div>
-  <label>配置名称<input id="profileName" maxlength="48" required placeholder="例如 家庭网络"></label>
-  <div id="sources" class="seg"><button type="button" data-source="yaml" class="on">YAML 配置</button><button type="button" data-source="url">节点订阅</button></div>
+  <div class="row"><h2 id="editTitle" data-zh="添加配置">Add profile</h2><button type="button" class="icon-btn" id="cancel" aria-label="Close" data-zh-label="关闭">×</button></div>
+  <label><span data-zh="配置名称">Profile name</span><input id="profileName" maxlength="48" required placeholder="e.g. Home network" data-zh-placeholder="例如 家庭网络"></label>
+  <div id="sources" class="seg"><button type="button" data-source="yaml" class="on" data-zh="YAML 配置">YAML profile</button><button type="button" data-source="url" data-zh="节点订阅">Subscription</button></div>
   <div id="yamlArea">
-    <div class="row"><strong>Clash YAML</strong><label class="text-btn">从文件导入<input type="file" id="file" accept=".yml,.yaml,.json" hidden></label></div>
-    <textarea id="yaml" spellcheck="false" placeholder="粘贴 proxies、proxy-groups 和 rules 等配置"></textarea>
-    <p class="muted">仅使用可信配置。监听端口、DNS、TUN 和控制器由系统管理，导入文件不能修改这些设置。</p>
+    <div class="row"><strong>Clash YAML</strong><label class="text-btn"><span data-zh="从文件导入">Import file</span><input type="file" id="file" accept=".yml,.yaml,.json" hidden></label></div>
+    <textarea id="yaml" spellcheck="false" placeholder="Paste a Clash profile with proxies, proxy-groups and rules" data-zh-placeholder="粘贴 proxies、proxy-groups 和 rules 等配置"></textarea>
+    <p class="muted" data-zh="仅使用可信配置。监听端口、DNS、TUN 和控制器由系统管理，导入文件不能修改这些设置。">Only import profiles you trust. pfClash manages listeners, DNS, TUN and the controller. Imported settings for these features are ignored.</p>
   </div>
   <div id="urlArea" hidden>
-    <label>HTTPS 节点订阅地址<input id="providerUrl" type="url" autocomplete="off" placeholder="https://…"></label>
-    <p class="muted">作为 Mihomo 节点提供者导入，每小时更新。将自动创建节点选择组。要保留订阅里的规则，请导入完整 YAML 文件。</p>
+    <label><span data-zh="HTTPS 节点订阅地址">HTTPS subscription URL</span><input id="providerUrl" type="url" autocomplete="off" placeholder="https://…"></label>
+    <p class="muted" data-zh="作为 Mihomo 节点提供者导入，每小时更新。将自动创建节点选择组。要保留订阅里的规则，请导入完整 YAML 文件。">Mihomo refreshes this proxy provider every hour. pfClash creates a proxy group automatically. Import a full YAML profile to keep the original routing rules.</p>
   </div>
-  <label class="check"><input type="checkbox" id="activate" checked>保存后启用此配置</label>
-  <div class="row"><span class="muted">应用配置会重启运行中的服务</span><button class="solid" type="submit">校验并保存</button></div>
+  <label class="check"><input type="checkbox" id="activate" checked><span data-zh="保存后启用此配置">Activate this profile after saving</span></label>
+  <div class="row"><span class="muted" data-zh="应用配置会重启运行中的服务">Applying a profile restarts the service if running.</span><button class="solid" type="submit" data-zh="校验并保存">Validate and save</button></div>
   <p class="error" role="alert" id="editError"></p>
 </form></dialog>
 <div id="notice" role="status" hidden></div>

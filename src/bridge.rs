@@ -20,7 +20,7 @@ pub fn rules(lan: &str, config: &Settings) -> Result<String> {
             && lan
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-        "LAN 物理接口无效"
+        crate::tr("Invalid physical LAN interface", "LAN 物理接口无效")
     );
     let mut skip = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4".to_string();
     for cidr in &config.bypass {
@@ -49,17 +49,23 @@ async fn connect(port: u16, dst: SocketAddrV4) -> Result<TcpStream> {
     s.write_all(&[5, 1, 0]).await?;
     let mut reply = [0; 4];
     s.read_exact(&mut reply[..2]).await?;
-    ensure!(reply[..2] == [5, 0], "SOCKS 握手失败");
+    ensure!(
+        reply[..2] == [5, 0],
+        crate::tr("SOCKS handshake failed", "SOCKS 握手失败")
+    );
     let mut packet = [5, 1, 0, 0, 0, 0, 0, 0, 0, 0];
     packet[3..].copy_from_slice(&address(dst));
     s.write_all(&packet).await?;
     s.read_exact(&mut reply).await?;
-    ensure!(reply[..3] == [5, 0, 0], "SOCKS 连接失败");
+    ensure!(
+        reply[..3] == [5, 0, 0],
+        crate::tr("SOCKS connection failed", "SOCKS 连接失败")
+    );
     let len = match reply[3] {
         1 => 4,
         4 => 16,
         3 => s.read_u8().await? as usize,
-        _ => anyhow::bail!("无效的 SOCKS 应答"),
+        _ => anyhow::bail!(crate::tr("Invalid SOCKS response", "无效的 SOCKS 应答")),
     };
     s.read_exact(&mut [0; 257][..len + 2]).await?;
     Ok(s)
@@ -131,7 +137,7 @@ mod pf {
 
     pub fn destination(fd: &File, peer: SocketAddr, protocol: u8) -> Result<SocketAddrV4> {
         let SocketAddr::V4(src) = peer else {
-            anyhow::bail!("非 IPv4 连接")
+            anyhow::bail!(crate::tr("Expected an IPv4 connection", "非 IPv4 连接"))
         };
         let mut req = NatLook {
             af: libc::AF_INET as u8,
@@ -151,7 +157,7 @@ mod pf {
         let port = u16::from_be(req.ports[3]);
         ensure!(
             !ip.is_loopback() && !ip.is_unspecified() && !ip.is_private() && port != 0,
-            "无效的原始目标"
+            crate::tr("Invalid original destination", "无效的原始目标")
         );
         Ok(SocketAddrV4::new(ip, port))
     }
@@ -171,7 +177,8 @@ mod pf {
         let out = child.wait_with_output()?;
         ensure!(
             out.status.success(),
-            "PF 加载失败：{}",
+            "{} {}",
+            crate::tr("Could not load PF rules.", "PF 加载失败。"),
             String::from_utf8_lossy(&out.stderr)
         );
         Ok(())
@@ -188,13 +195,19 @@ mod pf {
         let result = unsafe { libc::ioctl(fd.as_raw_fd(), DIOCNATLOOK, &mut empty) };
         ensure!(
             result < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINVAL),
-            "系统不支持 PF NAT 查询"
+            crate::tr(
+                "This system does not support PF NAT lookups",
+                "系统不支持 PF NAT 查询"
+            )
         );
         let out = Command::new("/sbin/pfctl").arg("-sn").output()?;
         ensure!(
             out.status.success()
                 && String::from_utf8_lossy(&out.stdout).contains("rdr-anchor \"pfclash\""),
-            "缺少 pfclash 转发锚点，请重新加载 pfSense 过滤规则"
+            crate::tr(
+                "Missing pfclash redirect anchor. Reload the pfSense filter rules",
+                "缺少 pfclash 转发锚点，请重新加载 pfSense 过滤规则"
+            )
         );
         load(text, true)?;
         load(text, false)?;
@@ -228,7 +241,7 @@ pub async fn run(lan: &str, settings: &Settings, ready: impl FnOnce() -> Result<
         Ok(addr) => Some(addr),
         Err(e) => {
             if last_warning.is_none_or(|time: std::time::Instant| time.elapsed().as_secs() >= 10) {
-                eprintln!("PF NAT 查询失败：{e}");
+                eprintln!("PF NAT lookup failed. {e}");
                 last_warning = Some(std::time::Instant::now());
             }
             None

@@ -79,11 +79,17 @@ impl Service {
         };
         #[cfg(not(target_os = "freebsd"))]
         let svc = {
-            let root = PathBuf::from(
-                std::env::var_os("PFCLASH_LAB")
-                    .context("非 FreeBSD 环境，请设置 PFCLASH_LAB 测试目录")?,
+            let root = PathBuf::from(std::env::var_os("PFCLASH_LAB").context(crate::tr(
+                "Set PFCLASH_LAB to a test directory on non-FreeBSD hosts",
+                "非 FreeBSD 环境，请设置 PFCLASH_LAB 测试目录",
+            ))?);
+            ensure!(
+                root.is_absolute(),
+                crate::tr(
+                    "The test directory must be an absolute path",
+                    "测试目录必须是绝对路径"
+                )
             );
-            ensure!(root.is_absolute(), "测试目录必须是绝对路径");
             let cache = root.join("cache");
             fs::create_dir_all(&cache)?;
             Self {
@@ -101,7 +107,10 @@ impl Service {
         if !self.state.try_exists()? {
             return Ok(State::default());
         }
-        let s: State = serde_json::from_slice(&fs::read(&self.state)?).context("读取配置失败")?;
+        let s: State = serde_json::from_slice(&fs::read(&self.state)?).context(crate::tr(
+            "Could not read the configuration",
+            "读取配置失败",
+        ))?;
         s.profile(s.active)?;
         s.settings.validate()?;
         Ok(s)
@@ -109,7 +118,13 @@ impl Service {
 
     pub fn commit(&self, old: &State, next: &State, lan: &str, reload: bool) -> Result<()> {
         let data = serde_json::to_vec(next)?;
-        ensure!(data.len() <= 8 * 1024 * 1024, "配置总大小超过 8 MiB");
+        ensure!(
+            data.len() <= 8 * 1024 * 1024,
+            crate::tr(
+                "Total configuration size exceeds 8 MiB",
+                "配置总大小超过 8 MiB"
+            )
+        );
         let running = reload && self.running()?;
         if running {
             self.stop()?;
@@ -119,10 +134,20 @@ impl Service {
         if let Err(e) = result {
             atomic(&self.state, &serde_json::to_vec(old)?)?;
             if running {
-                self.start(lan)
-                    .with_context(|| format!("应用失败 {e:#}，恢复原服务也失败"))?;
+                self.start(lan).with_context(|| {
+                    format!(
+                        "{} {e:#}",
+                        crate::tr(
+                            "Could not apply changes or restart the original service.",
+                            "应用配置和恢复原服务均失败。"
+                        )
+                    )
+                })?;
             }
-            bail!("已恢复原配置。{e:#}");
+            bail!(
+                "{} {e:#}",
+                crate::tr("Restored the previous configuration.", "已恢复原配置。")
+            );
         }
         Ok(())
     }
@@ -145,11 +170,15 @@ impl Service {
         {
             use std::os::unix::process::CommandExt;
             // The dedicated account has no shell or access to /conf/pfclash.
-            let user = unsafe { libc::getpwnam(c"pfclash".as_ptr()).as_ref() }
-                .context("缺少 pfclash 用户")?;
+            let user = unsafe { libc::getpwnam(c"pfclash".as_ptr()).as_ref() }.context(
+                crate::tr("The pfclash user is missing", "缺少 pfclash 用户"),
+            )?;
             ensure!(
                 user.pw_uid != 0 && user.pw_gid != 0,
-                "pfclash 不能使用特权账号"
+                crate::tr(
+                    "The pfclash account must be unprivileged",
+                    "pfclash 不能使用特权账号"
+                )
             );
             if !self.cache.try_exists()? {
                 fs::create_dir(&self.cache)?;
@@ -178,14 +207,18 @@ impl Service {
             if start.elapsed() > Duration::from_secs(22) {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!("校验超时，检查规则库下载或网络");
+                bail!(crate::tr(
+                    "Validation timed out. Check rule downloads and network connectivity",
+                    "校验超时，检查规则库下载或网络"
+                ));
             }
             thread::sleep(Duration::from_millis(40));
         }
         let data = collector.join().unwrap_or_default();
         ensure!(
             child.wait()?.success(),
-            "内核拒绝该配置：{}",
+            "{} {}",
+            crate::tr("Mihomo rejected the profile.", "内核拒绝该配置。"),
             String::from_utf8_lossy(&data)
         );
         Ok(())
@@ -210,7 +243,7 @@ impl Service {
     pub fn api(&self) -> Result<Api> {
         ensure!(
             self.running()? && self.run.join("ready").exists(),
-            "服务尚未启动"
+            crate::tr("The service is stopped", "服务尚未启动")
         );
         Ok(Api::new(&fs::read_to_string(self.run.join("secret"))?))
     }
@@ -223,7 +256,10 @@ impl Service {
     }
     pub fn start(&self, lan: &str) -> Result<()> {
         if self.running()? {
-            ensure!(self.run.join("ready").exists(), "服务正在启动");
+            ensure!(
+                self.run.join("ready").exists(),
+                crate::tr("The service is starting", "服务正在启动")
+            );
             return Ok(());
         }
         for f in ["ready", "stop"] {
@@ -260,14 +296,20 @@ impl Service {
             thread::sleep(Duration::from_millis(80));
         }
         self.stop()?;
-        bail!("启动超时，请检查日志")
+        bail!(crate::tr(
+            "Startup timed out. Check the logs",
+            "启动超时，请检查日志"
+        ))
     }
 
     pub fn stop(&self) -> Result<()> {
         fs::write(self.run.join("stop"), b"stop")?;
         let start = Instant::now();
         while self.running()? {
-            ensure!(start.elapsed() < Duration::from_secs(8), "停止超时");
+            ensure!(
+                start.elapsed() < Duration::from_secs(8),
+                crate::tr("Timed out while stopping the service", "停止超时")
+            );
             thread::sleep(Duration::from_millis(80));
         }
         #[cfg(target_os = "freebsd")]
@@ -280,7 +322,9 @@ impl Service {
 
     pub fn worker(&self, lan: &str) -> Result<()> {
         let guard = self.lock("worker.lock")?;
-        guard.try_lock().context("已有服务在运行")?;
+        guard
+            .try_lock()
+            .context(crate::tr("Service already running", "已有服务在运行"))?;
         #[cfg(target_os = "freebsd")]
         unsafe {
             // The signal handler only sets a flag. PF cleanup runs in the supervisor.
@@ -291,7 +335,13 @@ impl Service {
         let state = self.state()?;
         let settings = &state.settings;
         #[cfg(not(target_os = "freebsd"))]
-        ensure!(!settings.transparent, "透明分流需要 FreeBSD PF");
+        ensure!(
+            !settings.transparent,
+            crate::tr(
+                "Transparent routing requires FreeBSD PF",
+                "透明分流需要 FreeBSD PF"
+            )
+        );
         let token: String = rand::thread_rng()
             .sample_iter(Alphanumeric)
             .take(48)
@@ -300,11 +350,18 @@ impl Service {
         atomic(&self.run.join("secret"), token.as_bytes())?;
         let doc = state.render(state.active, &token)?;
         let mut cmd = self.command(&doc)?;
-        let _ = TcpListener::bind(CONTROL).context("控制端口 19090 已占用")?;
+        let _ = TcpListener::bind(CONTROL).context(crate::tr(
+            "Controller port 19090 is in use",
+            "控制端口 19090 已占用",
+        ))?;
         let addr = (Ipv4Addr::LOCALHOST, settings.port);
-        let _ = TcpListener::bind(addr).context("TCP 代理端口已占用")?;
-        let _ = UdpSocket::bind(addr).context("UDP 代理端口已占用")?;
-        let mut child = cmd.spawn().context("无法启动 Mihomo")?;
+        let _ = TcpListener::bind(addr)
+            .context(crate::tr("TCP proxy port is in use", "TCP 代理端口已占用"))?;
+        let _ = UdpSocket::bind(addr)
+            .context(crate::tr("UDP proxy port is in use", "UDP 代理端口已占用"))?;
+        let mut child = cmd
+            .spawn()
+            .context(crate::tr("Could not start Mihomo", "无法启动 Mihomo"))?;
         let output = child.stdout.take().unwrap();
         let path = self.run.join("core.log");
         thread::spawn(move || {
@@ -318,7 +375,9 @@ impl Service {
                 Ok(()) => {
                     let _ = fs::remove_file(self.run.join("redirect"));
                 }
-                Err(e) => eprintln!("无法清空 PF 规则，请手动清理 pfclash 锚点：{e}"),
+                Err(e) => {
+                    eprintln!("Failed to clear PF rules. Clear the pfclash anchor manually. {e}")
+                }
             }
         }
         let _ = child.kill();
@@ -335,10 +394,19 @@ impl Service {
             if stop.exists() || TERMINATING.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            ensure!(child.try_wait()?.is_none(), "内核启动失败，请查看运行日志");
+            ensure!(
+                child.try_wait()?.is_none(),
+                crate::tr(
+                    "Mihomo failed to start. Check the logs",
+                    "内核启动失败，请查看运行日志"
+                )
+            );
             ensure!(
                 start.elapsed() < Duration::from_secs(24),
-                "内核启动超时，请检查网络或配置"
+                crate::tr(
+                    "Mihomo startup timed out. Check the network and configuration",
+                    "内核启动超时，请检查网络或配置"
+                )
             );
             if TcpStream::connect((Ipv4Addr::LOCALHOST, settings.port)).is_ok()
                 && let Ok(version) = api.get("/version")
@@ -354,7 +422,10 @@ impl Service {
         };
         let monitor = async {
             while !stop.exists() && !TERMINATING.load(Ordering::Relaxed) {
-                ensure!(child.try_wait()?.is_none(), "内核意外退出");
+                ensure!(
+                    child.try_wait()?.is_none(),
+                    crate::tr("Mihomo exited unexpectedly", "内核意外退出")
+                );
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             Ok(())
