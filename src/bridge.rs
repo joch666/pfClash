@@ -141,6 +141,46 @@ mod pf {
     const _: () = assert!(size_of::<NatLook>() == 76);
     const DIOCNATLOOK: libc::c_ulong = 0xc0004417 | ((size_of::<NatLook>() as libc::c_ulong) << 16);
 
+    pub fn prepare_native(cmd: &mut Command) -> Result<()> {
+        use std::os::unix::process::CommandExt;
+        let addr = (Ipv4Addr::LOCALHOST, REDIRECT);
+        let _tcp = std::net::TcpListener::bind(addr)?;
+        let _udp = std::net::UdpSocket::bind(addr)?;
+        let fd = File::open("/dev/pf")?;
+        // Restrict the read-only descriptor before the unprivileged process can see it.
+        if unsafe { libc::cap_ioctls_limit(fd.as_raw_fd(), &DIOCNATLOOK, 1) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        cmd.env("PFCLASH_PF_FD", "3");
+        // SAFETY: the closure owns fd through spawn and uses only async-signal-safe syscalls.
+        unsafe {
+            cmd.pre_exec(move || {
+                let raw = fd.as_raw_fd();
+                let result = if raw == 3 {
+                    libc::fcntl(raw, libc::F_SETFD, 0)
+                } else {
+                    libc::dup2(raw, 3)
+                };
+                if result < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Ok(())
+    }
+
+    pub fn install_native(lan: &str, settings: &Settings) -> Result<()> {
+        // The fork drops the TCP listener when the companion UDP listener fails.
+        // Require both to be bound before redirecting any LAN traffic.
+        match std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, REDIRECT)) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => (),
+            _ => anyhow::bail!("Native PF UDP listener is unavailable"),
+        }
+        install(&rules(lan, settings)?)?;
+        Ok(())
+    }
+
     pub fn destination(fd: &File, peer: SocketAddr, protocol: u8) -> Result<SocketAddrV4> {
         let SocketAddr::V4(src) = peer else {
             anyhow::bail!(crate::tr("Expected an IPv4 connection", "非 IPv4 连接"))
@@ -222,7 +262,7 @@ mod pf {
 }
 
 #[cfg(target_os = "freebsd")]
-pub use pf::clear;
+pub use pf::{clear, install_native, prepare_native};
 
 #[cfg(target_os = "freebsd")]
 pub async fn run(lan: &str, settings: &Settings, ready: impl FnOnce() -> Result<()>) -> Result<()> {

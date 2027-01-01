@@ -1,10 +1,10 @@
-# pfClash 0.3.0
+# pfClash 0.4.0
 
 **English** · [简体中文](README.zh-CN.md)
 
 Manage [Mihomo (Clash)](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) from **Services → Clash** in pfSense. Import a profile, choose a proxy, and see which rules handle live LAN connections. The English and Simplified Chinese WebUI runs locally and uses your pfSense login.
 
-[Download v0.3.0 preview](https://github.com/joch666/pfClash/releases/tag/v0.3.0) · [Mobile preview](docs/mobile-en.png) · [SHA-256 checksums](https://github.com/joch666/pfClash/releases/download/v0.3.0/SHA256SUMS) · [Report an issue](https://github.com/joch666/pfClash/issues)
+[Download v0.4.0 preview](https://github.com/joch666/pfClash/releases/tag/v0.4.0) · [Mobile preview](docs/mobile-en.png) · [SHA-256 checksums](https://github.com/joch666/pfClash/releases/download/v0.4.0/SHA256SUMS) · [Report an issue](https://github.com/joch666/pfClash/issues)
 
 ![pfClash dashboard showing live traffic, proxy mode and recent connections](docs/overview-en.png)
 
@@ -22,23 +22,23 @@ Run `uname -m` in the pfSense shell and download the matching archive.
 
 | Output | Package |
 | --- | --- |
-| `amd64` (64-bit Intel or AMD) | [pfclash-0.3.0-amd64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.3.0/pfclash-0.3.0-amd64.tar.gz) |
-| `arm64` or `aarch64` (64-bit ARM) | [pfclash-0.3.0-arm64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.3.0/pfclash-0.3.0-arm64.tar.gz) |
+| `amd64` (64-bit Intel or AMD) | [pfclash-0.4.0-amd64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.4.0/pfclash-0.4.0-amd64.tar.gz) |
+| `arm64` or `aarch64` (64-bit ARM) | [pfclash-0.4.0-arm64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.4.0/pfclash-0.4.0-arm64.tar.gz) |
 
 32-bit ARM is unsupported. Upload the archive to `/tmp` on the firewall. Allow at least 300 MiB of free space. If `/tmp` is a small RAM disk, use a larger writable directory and adjust the paths below.
 
-Run the following commands as root. For ARM, replace `amd64` with `arm64`. Compare the output with [SHA256SUMS](https://github.com/joch666/pfClash/releases/download/v0.3.0/SHA256SUMS) before extracting.
+Run the following commands as root. For ARM, replace `amd64` with `arm64`. Compare the output with [SHA256SUMS](https://github.com/joch666/pfClash/releases/download/v0.4.0/SHA256SUMS) before extracting.
 
 ```sh
 cd /tmp
-sha256 -q pfclash-0.3.0-amd64.tar.gz
+sha256 -q pfclash-0.4.0-amd64.tar.gz
 ```
 
 If the checksum matches, install the package.
 
 ```sh
 work=$(mktemp -d /tmp/pfclash.XXXXXXXX)
-tar -xzf /tmp/pfclash-0.3.0-amd64.tar.gz -C "$work"
+tar -xzf /tmp/pfclash-0.4.0-amd64.tar.gz -C "$work"
 cd "$work/pfclash"
 sh install.sh
 ```
@@ -52,6 +52,24 @@ The archive contains the Rust manager, Mihomo v1.19.36, the WebUI, a package man
 3. Check **Activate this profile after saving** and select **Validate and save**. You can store up to 24 profiles, with a limit of 1 MiB per YAML file and 8 MiB total. If `mihomo -t` rejects the profile, the current configuration stays in place. Applying an active profile restarts a running service. If startup fails, pfClash tries to restore the previous configuration and service.
 4. Review **Settings → Transparent LAN routing** and the bypass networks. Select **Start service**, then choose an outbound proxy under **Proxies**. Change modes live from **Overview**. Global mode uses the `GLOBAL` group. Direct mode still sends redirected traffic through Mihomo. To remove the redirect, turn off transparent routing or stop the service.
 5. Open a new connection from a LAN client that uses pfSense as its default gateway. Check **Connections**, **Logs** and **Rules** for the selected route and rule hits. Enable **Start on boot** once the network behaves as expected. The screenshots show a Windows loopback test with transparent routing disabled.
+
+## Core management in v0.4.0
+
+Open **Updates** or follow the core link on **Overview**. Both builds use Mihomo and accept the same Clash profiles. The manager displays the installed versions and selected mode even while stopped.
+
+![Core updates with the optional fork installed and the official core selected](docs/cores-en.png)
+
+| Selection | Platform | Transparent IPv4 TCP and UDP |
+| --- | --- | --- |
+| Official Mihomo (default) | FreeBSD amd64 and arm64 | Rust bridge with device policies |
+| pfClash Core with Rust bridge | FreeBSD amd64, isolated tests only | Same bridge and device policies |
+| pfClash Core with native PF | FreeBSD amd64, isolated tests only | Direct redirect to the fork, with the original client IP available to profile rules |
+
+1. Choose **Check core updates** for [official stable releases](https://github.com/MetaCubeX/mihomo/releases/latest). For the optional [pfClash Core fork](https://github.com/joch666/pfClash-core/releases), choose **Check fork updates**. The fork uses its own release sequence, starting with `pf-1.19.36-alpha.1`. The manager checks published GitHub assets, never branch snapshots. Both channels require a matching FreeBSD archive and GitHub SHA-256 digest.
+2. Back up your profiles, review the version and checksum, stop the service and confirm installation. The two builds are stored separately. Installing the fork for the first time keeps the official core selected. **New LAN connections may go direct while stopped.**
+3. With the service stopped, choose **Use Rust bridge** or **Use native PF** on the fork card. Confirm the switch and start the service. To return, stop the service and choose **Use stable core**. The manager tests the current profile before saving a selection.
+
+**Native PF is experimental.** Enable transparent routing and remove device overrides before using it. Keep the Rust bridge if you rely on the device policy editor. The manager opens `/dev/pf` read-only, limits ioctls to `DIOCNATLOOK` and passes descriptor 3 to the unprivileged fork. It checks the loopback listeners before loading the redirect anchor. The fork can match rules such as `SRC-IP-CIDR,192.168.8.2/32,REJECT` in Rule mode. The VM covered direct connections and rejections on both protocols. Remote proxy paths, Fake-IP in native mode, simultaneous UDP targets sharing a source port, sustained load and pfSense hardware remain untested.
 
 ## Interfaces and policy databases in v0.3.0
 
@@ -97,7 +115,7 @@ Select **Edit rules** on a profile or open **Rules** to edit the active profile.
 
 **From v0.1.x**, back up the profiles file, stop the service, run `sh uninstall.sh` from the old archive and install the new one using the steps above. The old version has no online updater. Keep a backup from before the migration if you plan to downgrade.
 
-**From v0.2.0 onward**, open **Updates** and check pfClash and Mihomo separately. pfClash checks the ten most recent public GitHub releases including previews. Mihomo checks its latest stable release. Only newer three-part versions with the correct FreeBSD asset and GitHub SHA-256 digest are offered. Check the proposed version and digest, stop the service and confirm installation. Allow free space for a backup, extraction and repacking in `/var/tmp`. Keep console access throughout. The update trusts GitHub and the two repositories. The digest checks file integrity and is not a separate publisher signature.
+**From v0.2.0 onward**, open **Updates** and check for a pfClash package update. The manager checks the ten most recent public GitHub releases including previews. The optional fork channel in v0.4.0 checks its own ten most recent releases for `pf-X.Y.Z-alpha.N` prereleases. Official Mihomo checks the latest stable version. Check the proposed version and digest, stop the service and confirm installation. Allow free space for a backup, extraction and repacking in `/var/tmp`. Keep console access throughout. The updater trusts GitHub and the selected repository. The digest checks file integrity and is not a separate publisher signature.
 
 A software update replaces the local package, reloads the filter and uses the bundled core. A core-only update uses a local override until the next package replacement. The installer validates the active profile and attempts to restore the old version if installation fails. Check **Updates** for the result, reload the page and start the service manually. If automatic recovery fails, check `/var/run/pfclash/recovery-path` on the console. Do not rely on transparent routing while the service is stopped.
 
@@ -105,13 +123,13 @@ A software update replaces the local package, reloads the filter and uses the bu
 
 | Traffic | Behavior |
 | --- | --- |
-| New TCP and UDP connections from selected LAN or OPT subnets to public IPv4 addresses | PF redirects them to the Rust bridge, which recovers the original destination with `DIOCNATLOOK` and forwards them to Mihomo over local SOCKS5. |
+| New TCP and UDP connections from selected LAN or OPT subnets to public IPv4 addresses | By default PF redirects them to the Rust bridge, which recovers the original destination with `DIOCNATLOOK` and forwards them to Mihomo over local SOCKS5. In native PF mode the fork receives them directly. |
 | Firewall addresses, LAN subnet, RFC 1918, shared, link-local and reserved ranges, and configured IPv4 bypass networks | Bypass the bridge. |
 | TCP and UDP port 53 with DNS interception off, IPv6, ICMP, traffic from other interfaces and connections initiated by the firewall | Follow the existing route. DoH and DoT on other ports can still be redirected. |
 | Existing PF states | Stay in place. Test changes with new connections. |
 
 - Profiles retain `proxies`, `proxy-groups`, `proxy-providers`, `rules`, `sub-rules`, `rule-providers` and `hosts`. HTTP providers must use HTTPS. Mihomo chooses cache paths. Inline providers are supported. Imported listeners, DNS, TUN and external controllers are ignored. Validation or first use may require downloads for GeoIP, GeoSite and remote rule sets.
-- Mihomo uses HTTP Host, TLS SNI and QUIC sniffing to identify domains. Add IP or `MATCH` fallback rules for encrypted names, unusual ports and unrecognized traffic. Mihomo sees `127.0.0.1` as the source, so its source-IP rules cannot distinguish individual LAN clients.
+- Mihomo uses HTTP Host, TLS SNI and QUIC sniffing to identify domains. Add IP or `MATCH` fallback rules for encrypted names, unusual ports and unrecognized traffic. With the Rust bridge, Mihomo sees `127.0.0.1` as the source, so its source-IP rules cannot distinguish individual LAN clients.
 - The default HTTP/SOCKS mixed port is `127.0.0.1:7890`. The controller listens on `127.0.0.1:19090` with a fresh token at each start. The bridge listens on `127.0.0.1:17893`. Keep all three ports off the WAN. The Rust manager has the system privileges needed to control PF. Mihomo runs under the dedicated `pfclash` account with login disabled.
 - Rust manages only the `pfclash` anchor and checks rules with `pfctl -n`. Stopping the service or detecting a core exit removes the redirect. **New connections may go directly to the internet** under the normal pfSense policy. There is no kill switch. Recheck bypass networks and restart the service after changing interface assignments, addresses or VPN routes.
 
@@ -152,6 +170,10 @@ For a single architecture, append `amd64` or `arm64` to both Python commands. Th
 - **Browser integration** runs locally on Windows with Playwright, PHP CLI and a real Mihomo process. Run `cargo build --locked`, put PHP at `.work/php/php.exe` and Mihomo at `.work/core-win/mihomo-windows-amd64-v1.exe`, install Playwright and Chromium, then run `node tests/ui.cjs`. It tests language selection and persistence, profiles, proxy selection, service controls, live traffic, the rule editor, interface selection, database settings and provider refresh with loopback fixtures. To exercise live Geo downloads and rollback, put known-good copies of the four files in `.work/geotest/` and set `PFCLASH_TEST_GEO=1`. The pfSense login, session and LAN helpers are stubbed.
 - **FreeBSD integration** runs with `python tests/freebsd_vm.py`. Put the FreeBSD 14.4 amd64 bootonly ISO at `.work/boot.iso` and the matching official `pkg-static` at `.work/usr/local/sbin/pkg-static`. Set `QEMU` to the emulator executable. This Windows test needs bsdtar with ISO support. The guest uses VNET jails with no external NIC to check package installation and removal, PF forwarding, domain and port rules, device policies, observed external source IP, Fake-IP return routing and redirect cleanup after core exit. Update tests use local files instead of GitHub downloads and exercise integrity failure, core recovery and package replacement. The pfSense registration and filter reload hooks use test doubles. Run `tests/guest.sh.in` only inside the disposable guest.
 - See the [pfSense DHCP lease view](https://github.com/pfsense/pfsense/blob/master/src/usr/local/www/status_dhcp_leases.php), [Mihomo DNS](https://wiki.metacubex.one/en/config/dns/), [listener settings](https://wiki.metacubex.one/en/config/inbound/listeners/), [GitHub release metadata](https://docs.github.com/en/rest/releases/assets) and the [pfSense package development guide](https://docs.netgate.com/pfsense/en/latest/development/develop-packages.html), [Mihomo API](https://wiki.metacubex.one/api/) and [Mihomo release assets](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.36).
+
+### Extended core tests
+
+For the optional VM suite, build the amd64 package and leave the downloaded Mihomo v1.19.36 archive in `.work/`. Save [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-freebsd-amd64-v1-v1.19.35.gz) as `.work/core-previous.gz` and [pfClash Core Alpha 1](https://github.com/joch666/pfClash-core/releases/download/pf-1.19.36-alpha.1/pfclash-core-1.19.36-alpha.1-freebsd-amd64.tar.gz) as `.work/pf-alpha.tar.gz`. Set `PFCLASH_TEST_CORES=1` and run `python tests/freebsd_vm.py`. The test checks all three hashes, substitutes local files for GitHub transport in the guest and exercises the manager's upgrade requests, rollback, core selection, native TCP and UDP, source-IP rules and return to Mihomo. The Windows browser suite uses simulated FreeBSD responses for the fork cards.
 
 ## License
 

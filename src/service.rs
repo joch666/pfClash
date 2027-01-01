@@ -23,12 +23,18 @@ extern "C" fn terminate(_: libc::c_int) {
     TERMINATING.store(true, Ordering::Relaxed);
 }
 
+#[derive(Clone)]
 pub struct Service {
     pub run: PathBuf,
     state: PathBuf,
     pub(crate) cache: PathBuf,
     core: PathBuf,
+    mode: String,
 }
+
+const LIB: &str = "/usr/local/libexec/pfclash";
+const MODE: &str = "/usr/local/libexec/pfclash/core-mode";
+const FORK: &str = "/usr/local/libexec/pfclash/pf-core";
 
 pub(crate) fn atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("new");
@@ -71,19 +77,22 @@ fn log_stream(mut data: impl Read, path: PathBuf) -> Result<()> {
 impl Service {
     pub fn open() -> Result<Self> {
         #[cfg(target_os = "freebsd")]
-        let svc = Self {
+        let mut svc = Self {
             run: "/var/run/pfclash".into(),
             state: "/conf/pfclash/profiles.json".into(),
             cache: "/var/db/pfclash".into(),
-            core: {
-                let path = PathBuf::from("/usr/local/libexec/pfclash/mihomo.local");
-                if path.is_file() {
-                    path
-                } else {
-                    "/usr/local/libexec/pfclash/mihomo".into()
-                }
-            },
+            core: Path::new(LIB).join("mihomo"),
+            mode: "core".into(),
         };
+        #[cfg(target_os = "freebsd")]
+        {
+            let mode = if Path::new(MODE).try_exists()? {
+                fs::read_to_string(MODE)?
+            } else {
+                "core".into()
+            };
+            svc.use_core(mode.trim())?;
+        }
         #[cfg(not(target_os = "freebsd"))]
         let svc = {
             let root = PathBuf::from(std::env::var_os("PFCLASH_LAB").context(crate::tr(
@@ -104,20 +113,122 @@ impl Service {
                 state: root.join("profiles.json"),
                 cache,
                 core: root.join(format!("mihomo{}", std::env::consts::EXE_SUFFIX)),
+                mode: "core".into(),
             }
         };
         fs::create_dir_all(&svc.run)?;
         Ok(svc)
     }
 
-    pub fn core_version(&self) -> Result<String> {
-        let out = Command::new(&self.core).arg("-v").output()?;
+    pub fn use_core(&mut self, mode: &str) -> Result<()> {
+        ensure!(
+            cfg!(target_os = "freebsd"),
+            "Core switching requires FreeBSD"
+        );
+        self.core = match mode {
+            "core" => {
+                let local = Path::new(LIB).join("mihomo.local");
+                if local.is_file() {
+                    local
+                } else {
+                    Path::new(LIB).join("mihomo")
+                }
+            }
+            "pf" | "native" if crate::updates::FORK_SUPPORTED => {
+                Path::new(FORK).join("pfclash-core")
+            }
+            _ => bail!(crate::tr(
+                "Unsupported core or platform",
+                "不支持该内核或平台"
+            )),
+        };
+        self.mode = mode.into();
+        Ok(())
+    }
+
+    pub fn fork_version(&self) -> Result<Option<String>> {
+        let path = Path::new(FORK).join("tag");
+        if !crate::updates::FORK_SUPPORTED || !path.try_exists()? {
+            return Ok(None);
+        }
+        let tag = fs::read_to_string(path)?;
+        let tag = tag.trim();
+        ensure!(
+            crate::updates::fork_version(tag).is_some(),
+            "Invalid pfClash Core tag"
+        );
+        Ok(Some(tag.into()))
+    }
+
+    pub fn official_version(&self) -> Result<String> {
+        let mut official = self.clone();
+        if cfg!(target_os = "freebsd") {
+            official.use_core("core")?;
+        }
+        let out = Command::new(&official.core).arg("-v").output()?;
         ensure!(out.status.success(), "Could not read Mihomo version");
         Ok(String::from_utf8(out.stdout)?
             .split_whitespace()
             .find(|s| s.starts_with('v'))
             .context("Invalid Mihomo version")?
             .to_string())
+    }
+
+    pub fn core_info(&self) -> Result<Value> {
+        Ok(
+            json!({"mode":self.mode, "core": self.official_version().ok(),
+            "pf":self.fork_version().ok().flatten(), "supported":crate::updates::FORK_SUPPORTED}),
+        )
+    }
+
+    pub fn select_core(&self, target: &str, state: &State, lan: &str) -> Result<()> {
+        ensure!(
+            !self.running()?,
+            crate::tr(
+                "Stop the service before switching cores",
+                "切换内核前请停止服务"
+            )
+        );
+        let mut next = self.clone();
+        next.use_core(target)?;
+        if target != "core" {
+            ensure!(
+                self.fork_version()?.is_some() && next.core.is_file(),
+                crate::tr("Install pfClash Core first", "请先安装 pfClash Core")
+            );
+        }
+        next.validate(state, state.active, Some(lan))?;
+        atomic(Path::new(MODE), target.as_bytes())
+    }
+
+    fn native(&self, state: &State) -> bool {
+        self.mode == "native" && state.settings.transparent
+    }
+
+    fn config(
+        &self,
+        state: &State,
+        index: usize,
+        token: &str,
+        interfaces: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let raw = match interfaces {
+            Some(arg) => state.runtime_config(index, token, arg)?,
+            None => state.render(index, token)?,
+        };
+        if !self.native(state) {
+            return Ok(raw);
+        }
+        ensure!(
+            state.settings.network.clients.is_empty(),
+            crate::tr(
+                "Device policies require the Rust bridge. Switch back or remove the policies before enabling native PF.",
+                "设备策略需要 Rust 转发。请切回 Rust 转发，或先移除设备策略再启用原生 PF。"
+            )
+        );
+        let mut doc: Value = serde_json::from_slice(&raw)?;
+        doc["redir-port"] = json!(crate::config::REDIRECT);
+        Ok(serde_json::to_vec(&doc)?)
     }
 
     pub fn state(&self) -> Result<State> {
@@ -217,10 +328,7 @@ impl Service {
     }
 
     pub fn validate(&self, state: &State, index: usize, interfaces: Option<&str>) -> Result<()> {
-        let doc = match interfaces {
-            Some(arg) => state.runtime_config(index, "test-only", arg)?,
-            None => state.render(index, "test-only")?,
-        };
+        let doc = self.config(state, index, "test-only", interfaces)?;
         Self::check_config(self.command(&doc)?, 22)
     }
 
@@ -378,8 +486,12 @@ impl Service {
             .map(char::from)
             .collect();
         atomic(&self.run.join("secret"), token.as_bytes())?;
-        let doc = state.runtime_config(state.active, &token, lan)?;
+        let doc = self.config(&state, state.active, &token, Some(lan))?;
         let mut cmd = self.command(&doc)?;
+        #[cfg(target_os = "freebsd")]
+        if self.native(&state) {
+            crate::bridge::prepare_native(&mut cmd)?;
+        }
         let _ = TcpListener::bind(CONTROL).context(crate::tr(
             "Controller port 19090 is in use",
             "控制端口 19090 已占用",
@@ -444,11 +556,19 @@ impl Service {
                 )
             );
             if std::iter::once(settings.port)
+                .chain(self.native(state).then_some(crate::config::REDIRECT))
                 .chain(settings.network.extra_ports())
                 .all(|p| TcpStream::connect((Ipv4Addr::LOCALHOST, p)).is_ok())
                 && let Ok(version) = api.get("/version")
             {
-                break version["version"].clone();
+                break if self.mode == "core" {
+                    version["version"].clone()
+                } else {
+                    json!(
+                        self.fork_version()?
+                            .context("Missing pfClash Core version")?
+                    )
+                };
             }
             thread::sleep(Duration::from_millis(100));
         };
@@ -458,7 +578,7 @@ impl Service {
                 .selected(lan)
                 .unwrap_or_default()
                 .join(", ");
-            let info = json!({"external":settings.network.outbound(lan)?,"version":version,"lan":names,"transparent":settings.transparent,
+            let info = json!({"external":settings.network.outbound(lan)?,"version":version,"core_mode":self.mode,"native":self.native(state),"lan":names,"transparent":settings.transparent,
                 "since":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()});
             atomic(&self.run.join("ready"), &serde_json::to_vec(&info)?)
         };
@@ -479,6 +599,11 @@ impl Service {
                 #[cfg(target_os = "freebsd")]
                 if settings.transparent {
                     fs::write(self.run.join("redirect"), b"active")?;
+                    if self.native(state) {
+                        crate::bridge::install_native(lan, settings)?;
+                        ready()?;
+                        return monitor.await;
+                    }
                     return tokio::select! {
                         v=crate::bridge::run(lan,settings,ready)=>v,
                         v=monitor=>v,

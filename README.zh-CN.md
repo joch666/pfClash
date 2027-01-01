@@ -1,10 +1,10 @@
-# pfClash 0.3.0
+# pfClash 0.4.0
 
 [English](README.md) · **简体中文**
 
 pfSense 的第三方本地软件包。Rust 负责服务控制、配置校验与生成、内核 API 和 PF 透明转发。代理内核是独立运行的 [Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36)，使用上游发布的 FreeBSD 二进制。管理页用 HTML、CSS 和 JavaScript 实现，PHP 接入 pfSense 登录、CSRF、菜单和服务框架。无外部前端资源。
 
-[下载 v0.3.0 测试版](https://github.com/joch666/pfClash/releases/tag/v0.3.0) · [手机预览](docs/mobile.png) · [SHA-256 校验值](https://github.com/joch666/pfClash/releases/download/v0.3.0/SHA256SUMS) · [反馈问题](https://github.com/joch666/pfClash/issues)
+[下载 v0.4.0 测试版](https://github.com/joch666/pfClash/releases/tag/v0.4.0) · [手机预览](docs/mobile.png) · [SHA-256 校验值](https://github.com/joch666/pfClash/releases/download/v0.4.0/SHA256SUMS) · [反馈问题](https://github.com/joch666/pfClash/issues)
 
 ![pfClash 中文管理页，显示实时流量、代理模式和当前连接](docs/overview.png)
 
@@ -17,18 +17,18 @@ pfSense 的第三方本地软件包。Rust 负责服务控制、配置校验与�
 
 ## 上传和安装
 
-在 pfSense 的 Shell 执行 `uname -m`。Intel / AMD 64 位使用 [amd64 包](https://github.com/joch666/pfClash/releases/download/v0.3.0/pfclash-0.3.0-amd64.tar.gz)，`arm64` 或 `aarch64` 使用 [arm64 包](https://github.com/joch666/pfClash/releases/download/v0.3.0/pfclash-0.3.0-arm64.tar.gz)。32 位 ARM 不适用。
+在 pfSense 的 Shell 执行 `uname -m`。Intel / AMD 64 位使用 [amd64 包](https://github.com/joch666/pfClash/releases/download/v0.4.0/pfclash-0.4.0-amd64.tar.gz)，`arm64` 或 `aarch64` 使用 [arm64 包](https://github.com/joch666/pfClash/releases/download/v0.4.0/pfclash-0.4.0-arm64.tar.gz)。32 位 ARM 不适用。
 
-将对应归档上传到防火墙的 `/tmp`，使用 root Shell 执行以下命令。示例为 amd64，ARM 设备将文件名里的 `amd64` 换成 `arm64`。先对比 `sha256` 输出与发布页的 [SHA256SUMS](https://github.com/joch666/pfClash/releases/download/v0.3.0/SHA256SUMS)，一致后再解压。
+将对应归档上传到防火墙的 `/tmp`，使用 root Shell 执行以下命令。示例为 amd64，ARM 设备将文件名里的 `amd64` 换成 `arm64`。先对比 `sha256` 输出与发布页的 [SHA256SUMS](https://github.com/joch666/pfClash/releases/download/v0.4.0/SHA256SUMS)，一致后再解压。
 
 ```sh
 cd /tmp
-sha256 -q pfclash-0.3.0-amd64.tar.gz
+sha256 -q pfclash-0.4.0-amd64.tar.gz
 ```
 
 ```sh
 work=$(mktemp -d /tmp/pfclash.XXXXXXXX)
-tar -xzf /tmp/pfclash-0.3.0-amd64.tar.gz -C "$work"
+tar -xzf /tmp/pfclash-0.4.0-amd64.tar.gz -C "$work"
 cd "$work/pfclash"
 sh install.sh
 ```
@@ -42,6 +42,24 @@ sh install.sh
 3. 选择「保存后启用此配置」，点击「校验并保存」。配置最多 24 份，每份 YAML 不超过 1 MiB，总存储上限 8 MiB。Mihomo `-t` 校验失败时保留原配置。应用新配置需要重启运行中的内核，启动失败会尝试恢复旧配置和服务。
 4. 在 **设置** 确认 LAN 分流及额外绕过网段，再点击 **启动服务**。到 **代理组** 选择实际出口。模式可在概览热切换。全局模式使用 `GLOBAL` 组，直连模式仍由内核处理已接管的流量。要停用接管，请关闭 LAN 分流或停止服务。
 5. 用默认网关指向 pfSense 的 LAN 客户端建立新连接，查看「连接」「日志」「规则」的策略和命中记录。确认网络正常后，按需启用「开机启动」。截图来自 Windows 本机回环联调，截图中 LAN 分流关闭。
+
+## v0.4.0 内核管理
+
+打开「升级」，或点击「概览」中的内核版本。两种内核均基于 Mihomo，沿用同一套 Clash 配置。停服后仍可查看已安装版本和当前选择。
+
+![内核升级页，已安装自有内核，当前选用官方内核](docs/cores.png)
+
+| 运行方式 | 平台 | 透明分流的 IPv4 TCP 和 UDP 流量 |
+| --- | --- | --- |
+| 官方 Mihomo（默认） | FreeBSD amd64 和 arm64 | 经 Rust 转发，支持设备策略 |
+| pfClash Core 配合 Rust 转发 | FreeBSD amd64，仅供隔离测试 | 沿用 Rust 转发和设备策略 |
+| pfClash Core 配合原生 PF | FreeBSD amd64，仅供隔离测试 | 内核直接接收 PF 重定向流量，可按真实客户端 IP 匹配规则 |
+
+1. 在「Mihomo 内核」中点击「检查内核更新」获取[官方稳定版](https://github.com/MetaCubeX/mihomo/releases/latest)。在「pfClash Core」中点击「检查自有内核更新」查看[自有分支的发布版](https://github.com/joch666/pfClash-core/releases)。两者独立比较版本，实验版从 `pf-1.19.36-alpha.1` 开始。只检查已发布且有 GitHub SHA-256 摘要的匹配架构安装包，不直接运行分支代码。
+2. 备份配置、核对版本与摘要，停止服务后确认安装。两个内核分别保存，首次安装自有内核不会改变当前选择。**停服期间新的内网连接可能直连。**
+3. 停服时在自有内核卡片选择「使用 Rust 转发」或「使用原生 PF」，确认切换后手动启动。切回官方版时，停服后点击「使用官方内核」。每次切换前都会用目标内核校验当前配置。
+
+**原生 PF 仅供实验。** 使用前请开启透明分流，清空设备策略。如果需要使用设备策略编辑器，请保留 Rust 转发。启动器以只读方式打开 `/dev/pf`，把 ioctl 限制为 `DIOCNATLOOK`，将文件描述符 3 传给非特权内核进程。确认回环监听端口就绪后才加载重定向规则。在规则模式下可以使用 `SRC-IP-CIDR,192.168.8.2/32,REJECT` 等规则。已在虚拟机中验证 TCP 和 UDP 的直连与拒绝，尚未验证原生 PF 下的远程代理、Fake-IP、同源端口并发访问多个 UDP 目标、持续负载或真实 pfSense 硬件。
 
 ## v0.3.0 内外接口与策略库
 
@@ -87,7 +105,7 @@ FreeBSD 上的 [Mihomo 接口选项](https://wiki.metacubex.one/config/general/)
 
 **从 v0.1.x 升级**　先备份配置、停止服务，在旧版解压目录执行 `sh uninstall.sh`，然后按上面的步骤安装新包。旧版没有在线更新入口。若需降级，请保留升级前的配置备份。
 
-**从 v0.2.0 起**　可在「升级」中分别检查 pfClash 和 Mihomo。pfClash 检查最近十个公开版本，包含预发布版。Mihomo 检查最新稳定版。仅提供三段数字版本号、架构匹配且 GitHub 提供 SHA-256 的更新。确认版本和摘要后手动停服，再确认安装。请给 `/var/tmp` 预留备份、解压和打包空间，并保留控制台访问。升级信任 GitHub 和这两个仓库，文件摘要用于校验完整性，没有独立的发布者签名。
+**从 v0.2.0 起**　可在「升级」中检查 pfClash 的最近十个公开版本，包含预发布版。官方 Mihomo 检查最新稳定版。v0.4.0 加入的自有内核渠道从该仓库最近十个发布版中查找 `pf-X.Y.Z-alpha.N` 预发布版。确认版本和摘要后手动停服，再确认安装。请给 `/var/tmp` 预留备份、解压和打包空间，并保留控制台访问。升级信任 GitHub 和选定仓库，文件摘要用于校验完整性，没有独立的发布者签名。
 
 软件升级会替换本地包、重载过滤规则并换回随包内核。单独升级的内核以本地覆盖文件保留到下次替换软件包。升级程序会验证当前配置，安装失败时尝试恢复原版本。请在「升级」查看结果，刷新页面后手动启动服务。若自动恢复失败，请从控制台查看 `/var/run/pfclash/recovery-path`。停服期间新连接可能直接访问互联网。
 
@@ -95,7 +113,7 @@ FreeBSD 上的 [Mihomo 接口选项](https://wiki.metacubex.one/config/general/)
 
 | 流量 | 行为 |
 | --- | --- |
-| 从所选 LAN 或 OPT 当前 IPv4 子网进入的公网 TCP / UDP 新连接 | PF 重定向到 Rust，使用 `DIOCNATLOOK` 还原目标，通过本机 SOCKS5 交给 Mihomo |
+| 从所选 LAN 或 OPT 当前 IPv4 子网进入的公网 TCP / UDP 新连接 | 默认重定向到 Rust，使用 `DIOCNATLOOK` 还原目标，通过本机 SOCKS5 交给 Mihomo。原生 PF 模式下由自有内核直接接收 |
 | 防火墙自身地址、LAN 子网、RFC 1918、共享地址段、链路本地、保留地址和额外绕过的 IPv4 CIDR | 不接管 |
 | 未启用 DNS 接管时的 TCP / UDP 53、IPv6、ICMP、其他接口及防火墙自身发起的流量 | 沿用原路由。DoH、DoT 等使用其他端口的流量仍可能被接管 |
 | 已有 PF 状态 | 不强制清理。变更后请用新连接验证 |
@@ -139,6 +157,10 @@ python tools/package.py
 - `tests/ui.cjs` 通过 Playwright、PHP CLI 和真实的 Windows Mihomo 在本机测试。先运行 `cargo build --locked`，提供 `.work/php/php.exe` 和 `.work/core-win/mihomo-windows-amd64-v1.exe`，安装 Playwright 和 Chromium 后运行 `node tests/ui.cjs`。覆盖接口选择、策略库设置、规则编辑和本地测试订阅及规则集刷新。在 `.work/geotest/` 放入四种有效的库文件并设置 `PFCLASH_TEST_GEO=1` 可验证在线下载与恢复。登录、会话、租约和接口使用桩函数。
 - `python tests/freebsd_vm.py` 在无外部网卡的 QEMU 中启动 FreeBSD，使用 VNET jail 创建客户端和服务端，检查包生命周期、PF 转发、域名与端口规则、设备策略、外网实际源地址、Fake-IP 回程以及内核退出后的撤销行为。升级测试以本地文件代替 GitHub 下载，覆盖校验失败、内核回退和包替换。提供 FreeBSD 14.4 amd64 bootonly ISO 到 `.work/boot.iso`、对应的官方 `pkg-static` 到 `.work/usr/local/sbin/pkg-static`，设置 `QEMU` 为可执行文件路径。该测试在 Windows 上使用支持 ISO 的 bsdtar。`tests/guest.sh.in` 只供临时虚拟机内部使用。虚拟机中的 pfSense 注册和过滤重载入口由测试替身提供。
 - 参考 [pfSense DHCP 租约实现](https://github.com/pfsense/pfsense/blob/master/src/usr/local/www/status_dhcp_leases.php)、[Mihomo DNS](https://wiki.metacubex.one/config/dns/)、[入站监听器](https://wiki.metacubex.one/config/inbound/listeners/)、[GitHub 发布文件元数据](https://docs.github.com/en/rest/releases/assets)、[pfSense 软件包开发文档](https://docs.netgate.com/pfsense/en/latest/development/develop-packages.html)、[Mihomo API](https://wiki.metacubex.one/api/) 和 [上游发布文件](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.36)。归档附带 Mihomo 上游许可证与对应版本源码。
+
+### 扩展内核测试
+
+构建 amd64 包后保留 `.work/` 中下载的 Mihomo v1.19.36，将 [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-freebsd-amd64-v1-v1.19.35.gz) 和 [pfClash Core Alpha 1](https://github.com/joch666/pfClash-core/releases/download/pf-1.19.36-alpha.1/pfclash-core-1.19.36-alpha.1-freebsd-amd64.tar.gz) 分别保存到 `.work/core-previous.gz` 和 `.work/pf-alpha.tar.gz`。设置 `PFCLASH_TEST_CORES=1` 后运行 `python tests/freebsd_vm.py`。测试会校验三份文件的摘要，在隔离虚拟机内用本地文件模拟 GitHub 下载，验证升级请求、失败回退、内核选择、原生 TCP 和 UDP、源地址规则与切回官方版。Windows 浏览器测试对自有内核卡片使用模拟的 FreeBSD 接口响应。
 
 ## 许可证
 

@@ -35,6 +35,10 @@ enum Request {
     Connections,
     Rules,
     Providers,
+    CoreInfo,
+    SelectCore {
+        target: String,
+    },
     Databases,
     RuleProviders,
     UpdateRuleProvider {
@@ -103,6 +107,7 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
         | Connections
         | Rules
         | RuleBook { .. }
+        | CoreInfo
         | CheckUpdate { .. }
         | Databases
         | RuleProviders
@@ -138,6 +143,11 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
         Connections => return svc.api()?.get("/connections"),
         Rules => return svc.api()?.get("/rules"),
         Providers => return svc.api()?.providers(),
+        CoreInfo => return svc.core_info(),
+        SelectCore { target } => {
+            databases::ensure_idle(svc)?;
+            svc.select_core(&target, &state, lan)?;
+        }
         CheckUpdate { component } => return updates::available(svc, &component),
         InstallUpdate {
             component,
@@ -275,8 +285,12 @@ fn run() -> Result<Value> {
             }
             Request::Start
         }
-        "validate" => {
+        "validate" | "validate-core" => {
             let state = svc.state()?;
+            let mut svc = svc;
+            if command == "validate-core" {
+                svc.use_core(lan)?;
+            }
             svc.validate(&state, state.active, None)?;
             return Ok(Value::Null);
         }

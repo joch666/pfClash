@@ -9,7 +9,7 @@ import sys
 import tarfile
 from cross import ARCH, ROOT, WORK, verified
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 CORE = 'v1.19.36'
 DIST = ROOT / 'dist'
 ASSETS = {

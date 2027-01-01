@@ -63,6 +63,46 @@ const provider=require('http').createServer((req,res)=>{
   await page.goto(url);
   await page.getByText('Stopped',{exact:true}).first().waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
+  await page.locator('.facts a[href="#updates"]').click();
+  await page.locator('#update-core').filter({hasText:'v1.19.36'}).waitFor();
+  await page.getByText('This platform cannot install the experimental fork.').waitFor();
+  await click('Check core updates');
+  await page.locator('#warn').filter({hasText:'FreeBSD'}).waitFor();
+  // Model the FreeBSD-only cards here. The VM tests run the real updater and PF listener.
+  let installed=false,mode='core';
+  const tag='pf-1.19.36-alpha.1',sha256='87ac04d6fd2afd9bfb7c551fa454550e3a8c78dceadc97d7e59b2f04e91b1234';
+  await page.route(url,async route=>{
+    const payload=route.request().postData()?.match(/\{"action":.*\}/);
+    if(!payload)return route.continue();
+    const req=JSON.parse(payload[0]);
+    let data={};
+    if(req.action==='core_info')data={mode,core:'v1.19.36',pf:installed?tag:null,supported:true};
+    else if(req.action==='check_update'&&req.component==='pf')data={current:'',update:{tag,sha256,preview:true,file:'pfclash-core-1.19.36-alpha.1-freebsd-amd64.tar.gz'}};
+    else if(req.action==='install_update'){
+      assert.deepEqual(req,{action:'install_update',component:'pf',tag,sha256});installed=true;
+    }else if(req.action==='select_core')mode=req.target;
+    else return route.continue();
+    await route.fulfill({json:{ok:true,data}});
+  });
+  await nav('Overview');await page.locator('.facts a[href="#updates"]').click();
+  await click('Check fork updates');await page.getByText('SHA-256 · '+sha256).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await page.setViewportSize({width:1440,height:930});
+  await click('Install '+tag);
+  await page.getByRole('button',{name:'Use native PF'}).waitFor();
+  assert.equal(mode,'core');
+  await page.screenshot({path:'.work/cores-en.png',fullPage:true});
+  await click('简体中文');await page.getByRole('button',{name:'使用原生 PF'}).waitFor();
+  await page.screenshot({path:'.work/cores-zh.png',fullPage:true});
+  await click('使用原生 PF');await page.getByText('已选用 · 原生 PF').waitFor();
+  assert.equal(mode,'native');
+  await click('使用 Rust 转发');await page.locator('#update-pf .online').filter({hasText:'Rust'}).waitFor();
+  assert.equal(mode,'pf');
+  await click('使用官方内核');await page.locator('#update-core .online').waitFor();
+  assert.equal(mode,'core');
+  await page.unroute(url);
+  await click('English');await page.getByText('This platform cannot install the experimental fork.').waitFor();
   await nav('Profiles');await click('Add profile');await click('Subscription');
   await page.getByLabel('HTTPS subscription URL').fill('http://example.com/');
   await page.fill('#profileName','Home LAN');await click('Validate and save');
@@ -171,7 +211,7 @@ const provider=require('http').createServer((req,res)=>{
   await page.screenshot({path:'.work/overview-zh.png'});
   await click('English');await page.locator('#plot').waitFor();
   await page.setViewportSize({width:390,height:844});
-  for(const [label,selector] of [['Profiles','.selected'],['Proxies','.node'],['Rules','td'],['Logs','#log'],['Settings','#port'],['Network','#dnsMode'],['Databases','.db-file'],['Updates','.provider'],['Connections','td']]){
+  for(const [label,selector] of [['Profiles','.selected'],['Proxies','.node'],['Rules','td'],['Logs','#log'],['Settings','#port'],['Network','#dnsMode'],['Databases','.db-file'],['Updates','#update-core'],['Connections','td']]){
     await nav(label);await page.locator(selector).first().waitFor();
     assert(!/\p{Script=Han}/u.test(await page.locator('main').innerText()),label);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),label);

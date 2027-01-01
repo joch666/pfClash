@@ -11,3 +11,8 @@ fi
 install -d -m 0700 -o pfclash -g pfclash /var/db/pfclash
 install -d -m 0700 -o root -g wheel /var/run/pfclash /conf/pfclash
 /usr/local/bin/php -f /usr/local/libexec/pfclash/manage.php -- register
+# pkg add -f can skip pre-deinstall. A package replacement always starts with
+# its bundled core. The upgrade worker backs up local cores before replacing it.
+lib=/usr/local/libexec/pfclash
+rm -f "$lib/core-mode" "$lib/mihomo.local" "$lib/pf-core/tag" "$lib/pf-core/pending" "$lib/pf-core/pfclash-core"
+rmdir "$lib/pf-core" 2>/dev/null || :

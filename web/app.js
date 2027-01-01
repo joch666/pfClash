@@ -119,7 +119,7 @@ function home(){
     ${fact('lan',tr('LAN routing','LAN 分流'),'<b class="'+(info?.transparent?'on':'')+'">'+(info?.transparent?esc(info.lan)+tr(' · Active',' · 已接管'):cfg.transparent?tr('On when running','启动后接管'):tr('Disabled','未启用'))+'</b>')}
     ${fact('up',tr('Outbound','外网出口'),'<b>'+esc(info?.external||state.external_interfaces[cfg.network.external]||(cfg.network.external?tr('Unavailable','不可用'):tr('System routing','系统路由')))+'</b>')}
     ${fact('port',tr('Mixed port','混合端口'),'<b>'+cfg.port+'</b>')}
-    ${fact('chip','Mihomo','<b>'+esc(info?.version||tr('Stopped','未运行'))+'</b>')}
+    ${fact('chip',info?.native?tr('Native PF','原生 PF'):info?.core_mode==='pf'?'pfClash Core':tr('Mihomo core','Mihomo 内核'),'<a class="text-btn" href="#updates">'+esc(info?.version||tr('Manage cores','管理内核'))+' '+icon('right',13)+'</a>')}
     ${fact('clock',tr('Uptime','运行时间'),'<b>'+(info?elapsed(Math.max(0,Math.floor(Date.now()/1000)-info.since)):'—')+'</b>')}</div></section></div>
     <section class="card"><div class="row"><h2>${tr('Recent connections','当前连接')}</h2><a class="text-btn" href="#connections">${tr('View all','查看全部')} ${icon('right',13)}</a></div><div id="live"></div></section>`;
   $('plot').innerHTML=chart();
@@ -210,7 +210,16 @@ async function refresh(force=false,draft){
       }
       return;
     }
-    if(page==='updates'){updateView();return}
+    if(page==='updates'){
+      if(s.upgrade.running){updates={};updateView();return}
+      const inventory=await api('core_info');
+      if(id!==revision)return;
+      cores=inventory;
+      for(const key of ['core','pf']){
+        if(updates[key]&&updates[key].current!==(cores[key]||''))delete updates[key];
+      }
+      updateView();return;
+    }
     if(page==='rules'&&stopped){
       $('view').innerHTML=`<section class="card feature">${btn('editRules',tr('Edit rules','编辑规则'),s.active,'solid')}<small>${tr('Start the service to see live hits.','启动服务后可查看实时命中记录。')}</small></section>`;
       return;
@@ -313,12 +322,19 @@ document.addEventListener('click',async e=>{
     }else if(act==='updateProvider'){
       await api('update_provider',{name:i});await refresh(true);notify(tr('Provider updated','订阅已更新'));return;
     }else if(act==='checkUpdate'){
+      delete updates[i];
       updates[i]=await api('check_update',{component:i});
       if(page==='updates')updateView();
       return;
+    }else if(act==='selectCore'){
+      const message=i==='native'?tr('Use experimental native PF on this isolated test firewall? It gives the fork a read-only PF lookup descriptor. Device policies require the Rust bridge.','仅限隔离测试。启用实验性原生 PF 后，自有内核会获得受限只读 PF 查询权限。设备策略需要 Rust 转发。确认切换？'):
+        tr('Switch to ','确认切换到 ')+(i==='pf'?'pfClash Core':'Mihomo')+tr(' with the Rust bridge?',' 并使用 Rust 转发？');
+      if(!confirm(message))return;
+      await api('select_core',{target:i});
+      await refresh(true);notify(tr('Core selected. Start the service when ready.','已切换内核，请手动启动服务。'));return;
     }else if(act==='installUpdate'){
       const {tag,sha256}=updates[i].update;
-      if(!confirm(tr('Install ','确定安装 ')+(i==='app'?'pfClash ':'Mihomo ')+tag+'?'))return;
+      if(!confirm(tr('Install ','确定安装 ')+({app:'pfClash',core:'Mihomo',pf:'pfClash Core'})[i]+' '+tag+'?'+(i==='pf'?tr(' For isolated tests only.',' 仅限隔离测试。'):'')))return;
       await api('install_update',{component:i,tag,sha256});updates={};await refresh(true);return;
     }else if(act==='mode'||act==='saveSettings'){
       const settings={...state.settings};

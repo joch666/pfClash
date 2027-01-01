@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 
 work = Path('.work')
+test_cores = os.getenv('PFCLASH_TEST_CORES') == '1'
 boot = work / 'boot.iso'
 iso = work / 'lab.iso'
 data = bytearray(boot.read_bytes())
@@ -39,8 +40,18 @@ iso.write_bytes(data)
 del data
 
 with tarfile.open(work / 'lab.tar', 'w') as f:
-    f.add('dist/pfclash-0.3.0-amd64.tar.gz', 'bundle.tar.gz')
+    f.add('dist/pfclash-0.4.0-amd64.tar.gz', 'bundle.tar.gz')
     f.add(work / 'usr/local/sbin/pkg-static', 'pkg-static')
+    if test_cores:
+        for name, sha in {
+            'core-previous.gz': '56f822686a378af342843869565f3884180547c302b398c0d311b6cb4ebaa78d',
+            'mihomo-freebsd-amd64-v1-v1.19.36.gz': 'f94c35767c53009a47a10437e1d6ef905b9bfe4a6b722a3a58408a68fccdf6ac',
+            'pf-alpha.tar.gz': '87ac04d6fd2afd9bfb7c551fa454550e3a8c78dceadc97d7e59b2f04e91b1234'
+        }.items():
+            if hashlib.sha256((work / name).read_bytes()).hexdigest() != sha:
+                raise ValueError(f'Unexpected core fixture {name}')
+            f.add(work / name, name)
+        f.add('tests/cores.sh', 'cores.sh')
     # Local bytes stand in for the HTTPS transfer in this offline VM.
     script = Path('pfsense/upgrade.sh').read_text(encoding='utf-8').replace('fetch -T 90 -qo asset "$url"', 'cp "$url" asset').encode()
     info = tarfile.TarInfo('upgrade.sh')
@@ -61,6 +72,10 @@ log = work/'guest.log'
 with log.open('wb') as f:
     subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=420, check=True)
 output = log.read_text(encoding='utf-8',errors='replace')
+if test_cores:
+    for line in ['STABLE_OK', 'FORK_OK', 'NATIVE_TCP', 'NATIVE_UDP', 'NATIVE_PF_OK', 'SWITCH_BACK_OK']:
+        if f'\n{line}\n' not in output:
+            raise RuntimeError(f'Missing {line!r}, see {log}')
 for message in ['\nHTTP_REPLY\n','\nUDP_REPLY\n','\nPOLICY_REPLY\n','\nEGRESS_OK\n','\nDNS_RETURN_OK\n','\nUPGRADE_OK\n', 'Domain(blocked.example) using REJECT',
                 'DstPort(8890) using REJECT', 'Installed. Open Services', 'Removed. Settings', '\nCOMPLETE\n']:
     if message not in output:

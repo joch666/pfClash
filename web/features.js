@@ -105,21 +105,49 @@ function providersView(items){
     }).join('')||tr('No proxy providers in the active profile.','当前配置没有节点订阅。')}</section>`;
 }
 
+let cores={};
+function updateCard(key){
+  const fork=key==='pf',app=key==='app';
+  const name=app?'pfClash':fork?'pfClash Core':tr('Mihomo core','Mihomo 内核');
+  const result=updates[key],u=result?.update;
+  const selected=fork?['pf','native'].includes(cores.mode):!app&&cores.mode==='core';
+  const ver=app?'v'+state.manager:cores[key];
+  const unsupported=fork&&!cores.supported;
+  const title=app?tr('Management package','管理软件'):fork?tr('Experimental','实验版'):tr('Stable','稳定版');
+  const source=app?'joch666/pfClash':fork?'joch666/pfClash-core':'MetaCubeX/mihomo';
+  const check=app?tr('Check for updates','检查更新'):fork?tr('Check fork updates','检查自有内核更新'):tr('Check core updates','检查内核更新');
+  const use=(mode,text)=>mode!==cores.mode?btn('selectCore',text,mode):'';
+  const nextMode=!app&&ver&&!unsupported&&(fork||!selected);
+  const switchButtons=fork?use('pf',tr('Use Rust bridge','使用 Rust 转发'))+use('native',tr('Use native PF','使用原生 PF')):use('core',tr('Use stable core','使用官方内核'));
+  const active=cores.mode==='native'?tr('Selected · Native PF','已选用 · 原生 PF'):tr('Selected · Rust bridge','已选用 · Rust 转发');
+  return `<section class="card feature upgrade-card" id="update-${key}">
+    <div class="row"><div class="inline"><span class="icon">${icon(app?'updates':'chip',20)}</span><h2>${name}</h2><span class="tag">${title}</span></div>
+      ${selected?`<span class="tag online">${active}</span>`:''}</div>
+    <div class="row"><strong>${ver?esc(ver):fork?tr('Not installed','未安装'):tr('Version unavailable','版本不可用')}</strong>
+      <a class="text-btn" href="https://github.com/${source}/releases" target="_blank" rel="noreferrer">${source} ${icon('right',13)}</a></div>
+    <p class="muted">${app?tr('Includes preview releases. Replacing the package resets both cores to the bundled Mihomo setup.','包含预发布版。更新软件会移除单独安装的内核，恢复随包提供的官方 Mihomo。'):
+      fork?tr('FreeBSD amd64 · Isolated tests only. Install alongside Mihomo, then choose the Rust bridge or native PF. Native PF preserves client IPs and requires transparent routing without device policies.','仅供 FreeBSD amd64 隔离测试。安装后可选 Rust 转发或原生 PF，保留官方内核。原生 PF 保留客户端真实 IP，需要开启透明分流且不使用设备策略。'):
+      tr('Default core with the Rust bridge. Update independently from pfClash using the latest stable FreeBSD release.','默认使用官方内核和 Rust 转发。可单独更新至最新的 FreeBSD 稳定版。')}</p>
+    ${unsupported?`<small>${tr('This platform cannot install the experimental fork.','当前平台不支持安装实验版。')}</small>`:
+      `${u?`<div class="provider"><strong>${tr('Available','可用版本')} · ${esc(u.tag)}</strong>
+        <small>${esc(u.file)}${u.preview?tr(' · Preview',' · 预发布版'):''}</small><small>SHA-256 · ${esc(u.sha256)}</small></div>`:
+        result?`<small role="status">${tr('No newer verified package found.','没有发现可校验的新版本。')}</small>`:''}
+      <div class="wrap">${btn('checkUpdate',icon('refresh',16)+check,key,key==='core'&&!u?'solid':'')}
+        ${state.running?'':(u?btn('installUpdate',tr('Install ','安装 ')+esc(u.tag),key,'solid'):'')+(nextMode?switchButtons:'')}</div>
+      ${state.running&&(u||nextMode)?`<small>${tr('Stop the service to install or switch.','请先停止服务，再安装或切换。')}</small>`:''}`}
+    </section>`;
+}
+
 function updateView(){
   const job=state.upgrade;
   const message=job.running?tr('Installing… Keep the firewall powered on.','正在安装，请勿关闭防火墙。'):({
-    success:tr('Update installed. Reload this page before starting the service.','升级成功。请重新加载页面后启动服务。'),
-    restored:tr('Update failed. The previous version was restored.','升级失败，已尝试恢复并重新安装原版本。'),
+    success:tr('Installation succeeded. Reload after a package upgrade. A newly installed fork must be selected before use.','安装成功。升级管理软件后请刷新页面。首次安装自有内核后需手动选用。'),
+    restored:tr('Update failed. The previous version was restored.','升级失败，已恢复原版本。'),
     failed:tr('Update failed before installation. Check storage and connectivity.','安装前检查失败，请检查磁盘和网络。'),
     recovery:tr('Automatic recovery failed. Check /var/run/pfclash/recovery-path from the console.','自动恢复失败。请在控制台检查 /var/run/pfclash/recovery-path。')
   })[job.result];
-  $('view').innerHTML=`<section class="card feature"><h2>${tr('Software updates','软件升级')}</h2>
-    <p class="muted">${tr('Check official GitHub releases. Stop the service before installing. Back up profiles.json, check available space in /var/tmp and keep console access. Updating pfClash includes preview releases and replaces the core with the bundled version.','检查 GitHub 官方发布文件。升级前请停服、备份 profiles.json、检查 /var/tmp 可用空间并保留控制台。pfClash 更新包括预发布版，会换成随包提供的内核。')}</p>
-    ${message?`<div role="status">${message}</div>`:''}
-    ${['app','core'].map(c=>{
-      const result=updates[c],u=result?.update,current=result?.current||(c==='app'?'v'+state.manager:state.info?.version);
-      return `<div class="provider"><div class="row"><h3>${c==='app'?'pfClash':'Mihomo'} ${esc(current)}</h3>${job.running?'':btn('checkUpdate',icon('refresh',16)+tr('Check for updates','检查更新'),c)}</div>
-        ${u?`<p>${esc(u.file)} ${u.preview?tr('Preview','预发布版'):''}</p><small>SHA-256 · ${esc(u.sha256)}</small>
-          <div class="actions">${state.running?tr('Stop the service to install.','请先停止服务。'):btn('installUpdate',tr('Install ','安装 ')+esc(u.tag),c,'solid')}</div>`:result?`<small>${tr('No newer verified package found.','没有发现可校验的新版本。')}</small>`:''}</div>`;
-    }).join('')}</section>`;
+  $('view').innerHTML=`${message?`<div class="card" role="status">${message}</div>`:''}
+    ${job.running?'':`<div class="grid two update-grid">${updateCard('core')}${updateCard('pf')}</div>
+    ${updateCard('app')}
+    <p class="muted">${tr('Back up profiles.json and check /var/tmp space. Stop the service before installation or switching. New connections may go directly through pfSense while stopped. Start the service manually afterward.','请备份 profiles.json 并检查 /var/tmp 空间。安装或切换前需停止服务，停服期间新连接可能直连。完成后请手动启动服务。')}</p>`}`;
 }

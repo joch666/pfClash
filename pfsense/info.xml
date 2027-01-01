@@ -4,7 +4,7 @@
     <name>Clash</name>
     <internal_name>pfclash</internal_name>
     <descr>Clash for pfSense · Mihomo proxy and LAN policy routing</descr>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <configurationfile>pfclash.xml</configurationfile>
   </package>
 </pfsensepkgs>

@@ -1,4 +1,4 @@
-//! Only official, architecture-specific release assets can be installed. Recheck the
+//! Only allowlisted, architecture-specific release assets can be installed. Recheck the
 //! release and its digest on confirmation. Never take a download URL from the client.
 use crate::{service::Service, tr};
 use anyhow::{Context, Result, ensure};
@@ -23,8 +23,20 @@ fn version(tag: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(v)
 }
 
+pub const FORK_SUPPORTED: bool = cfg!(all(target_os = "freebsd", target_arch = "x86_64"));
+
+pub fn fork_version(tag: &str) -> Option<([u32; 3], u32)> {
+    let (base, alpha) = tag.strip_prefix("pf-")?.split_once("-alpha.")?;
+    let n = alpha.parse::<u32>().ok()?;
+    if n == 0 || n.to_string() != alpha {
+        return None;
+    }
+    Some((version(&format!("v{base}"))?, n))
+}
+
 fn asset(component: &str, arch: &str, tag: &str) -> String {
     match component {
+        "pf" => format!("pfclash-core-{}-freebsd-{arch}.tar.gz", &tag[3..]),
         "app" => format!("pfclash-{}-{arch}.tar.gz", &tag[1..]),
         _ if arch == "amd64" => format!("mihomo-freebsd-amd64-v1-{tag}.gz"),
         _ => format!("mihomo-freebsd-arm64-{tag}.gz"),
@@ -32,13 +44,25 @@ fn asset(component: &str, arch: &str, tag: &str) -> String {
 }
 
 fn candidate(list: &[Value], component: &str, arch: &str, current: &str) -> Result<Value> {
-    let current_v = version(current).context("Unknown installed version")?;
+    let parse = |tag: &str| {
+        if component == "pf" {
+            fork_version(tag)
+        } else {
+            version(tag).map(|v| (v, 0))
+        }
+    };
+    let current_v = if component == "pf" && current.is_empty() {
+        ([0; 3], 0)
+    } else {
+        parse(current).context("Unknown installed version")?
+    };
     let mut selected = None;
     for release in list {
         let tag = release["tag_name"].as_str().unwrap_or("");
-        let Some(v) = version(tag) else { continue };
+        let Some(v) = parse(tag) else { continue };
         if release["draft"] != false
             || (component == "core" && release["prerelease"] != false)
+            || (component == "pf" && (arch != "amd64" || release["prerelease"] != true))
             || v <= current_v
         {
             continue;
@@ -75,22 +99,32 @@ fn repo(component: &str) -> Result<&'static str> {
     match component {
         "app" => Ok("joch666/pfClash"),
         "core" => Ok("MetaCubeX/mihomo"),
+        "pf" => Ok("joch666/pfClash-core"),
         _ => anyhow::bail!("Unsupported component"),
     }
 }
 
 pub fn available(svc: &Service, component: &str) -> Result<Value> {
     let repository = repo(component)?;
-    let current = if component == "app" {
-        format!("v{}", env!("CARGO_PKG_VERSION"))
-    } else {
-        svc.core_version()?
+    let current = match component {
+        "app" => format!("v{}", env!("CARGO_PKG_VERSION")),
+        "pf" => {
+            ensure!(
+                FORK_SUPPORTED,
+                tr(
+                    "pfClash Core requires FreeBSD amd64",
+                    "自有内核仅支持 FreeBSD amd64"
+                )
+            );
+            svc.fork_version()?.unwrap_or_default()
+        }
+        _ => svc.official_version()?,
     };
     ensure!(
         cfg!(target_os = "freebsd"),
         tr("Online updates require FreeBSD", "在线升级需要 FreeBSD")
     );
-    let endpoint = if component == "app" {
+    let endpoint = if component != "core" {
         "releases?per_page=10"
     } else {
         "releases/latest"
@@ -119,7 +153,7 @@ pub fn available(svc: &Service, component: &str) -> Result<Value> {
         tr("GitHub release check failed", "无法获取 GitHub 版本信息")
     );
     let body: Value = serde_json::from_slice(&buf)?;
-    let list = if component == "app" {
+    let list = if component != "core" {
         body.as_array().context("Expected releases")?.as_slice()
     } else {
         std::slice::from_ref(&body)
@@ -198,6 +232,59 @@ pub fn install(svc: &Service, component: &str, tag: &str, sha256: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fork_has_its_own_tags_architecture_and_release_order() {
+        let release = |n: &str| {
+            json!({
+                "tag_name":format!("pf-1.19.36-alpha.{n}"), "draft":false,"prerelease":true,
+                "assets":[{"name":format!("pfclash-core-1.19.36-alpha.{n}-freebsd-amd64.tar.gz"),"state":"uploaded",
+                           "digest":format!("sha256:{}", "d".repeat(64))}]
+            })
+        };
+        let list = [
+            release("2"),
+            release("10"),
+            release("01"),
+            release("2/../"),
+            release("10.0"),
+        ];
+        let get =
+            |arch: &str, old: &str| candidate(&list, "pf", arch, old).unwrap()["update"].clone();
+        assert_eq!(get("amd64", "")["tag"], "pf-1.19.36-alpha.10");
+        assert!(get("arm64", "").is_null());
+        assert!(get("amd64", "pf-1.19.36-alpha.10").is_null());
+        assert!(candidate(&list, "core", "amd64", "v1.19.35").unwrap()["update"].is_null());
+        assert!(fork_version("pf-1.19.36-alpha.0").is_none());
+        assert_eq!(repo("pf").unwrap(), "joch666/pfClash-core");
+    }
+
+    #[test]
+    fn stable_core_must_match_the_target_and_be_newer() {
+        let digest = format!("sha256:{}", "b".repeat(64));
+        let mut release = json!({"tag_name":"v1.19.36","draft":false,"prerelease":false,"assets":[
+            {"name":"mihomo-freebsd-amd64-v3-v1.19.36.gz","state":"uploaded","digest":digest},
+            {"name":"mihomo-freebsd-amd64-v1-v1.19.36.gz","state":"uploaded","digest":digest},
+            {"name":"mihomo-freebsd-arm64-v1.19.36.gz","state":"uploaded","digest":digest}
+        ]});
+        let get = |r: &Value, arch: &str, current: &str| {
+            candidate(std::slice::from_ref(r), "core", arch, current).unwrap()["update"].clone()
+        };
+        assert_eq!(
+            get(&release, "amd64", "v1.19.35")["file"],
+            release["assets"][1]["name"]
+        );
+        assert_eq!(
+            get(&release, "arm64", "v1.19.35")["file"],
+            release["assets"][2]["name"]
+        );
+        assert!(get(&release, "amd64", "v1.19.36").is_null());
+        release["prerelease"] = json!(true);
+        assert!(get(&release, "amd64", "v1.19.35").is_null());
+        release["prerelease"] = json!(false);
+        release["assets"][1]["digest"] = Value::Null;
+        assert!(get(&release, "amd64", "v1.19.35").is_null());
+    }
+
     #[test]
     fn version_allowlist_and_verified_assets() {
         for tag in [

@@ -29,7 +29,14 @@ header{margin-bottom:26px;gap:12px}.grow{flex:1}.row{justify-content:space-betwe
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:22px;min-width:0}
 .metric{position:relative;overflow:hidden}.metric>div{color:var(--muted);gap:10px}.metric b{font-size:30px;line-height:1.3;letter-spacing:-1px;font-weight:600}
 .metric .value{margin:12px 0 5px;color:var(--ink);gap:7px;align-items:baseline}
-.metric .icon{border-radius:11px;width:35px;height:35px;justify-content:center;color:var(--accent);background:var(--tint)}
+.metric .icon,.upgrade-card .icon{border-radius:11px;width:35px;height:35px;justify-content:center;color:var(--accent);background:var(--tint)}
+.upgrade-card{align-content:start;overflow-wrap:anywhere}
+.upgrade-card .wrap{padding-top:4px}
+.upgrade-card .inline{flex-wrap:wrap}
+.upgrade-card strong{font-size:18px}
+#update-pf .icon{color:var(--lav);background:var(--purple)}
+.update-grid .upgrade-card{grid-template-rows:auto auto 1fr}
+@media(max-width:800px){.update-grid{grid-template-columns:minmax(0,1fr)}}
 .metric:nth-child(2) .icon{color:var(--green);background:var(--mint)}.metric:last-child .icon{color:var(--lav);background:var(--purple)}
 .metric .spark{position:absolute;right:7%;top:39%;width:33%;height:45px}
 .muted,.metric small,small{color:var(--muted);font-size:13px;font-weight:400}
