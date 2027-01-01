@@ -1,0 +1,78 @@
+# Only run on the ephemeral CD-ROM guest built by freebsd_vm.py.
+set -ex
+test "$PWD" = /tmp
+test -f /tmp/pfclash-test-guest
+test -c /dev/vtbd0
+test "$(sysctl -n kern.vm_guest)" != none
+kldload if_epair
+kldload pf
+kldload nullfs
+ifconfig lo0 inet 127.0.0.1 up
+mkdir -p fs/usr/bin fs/usr/sbin fs/usr/lib fs/usr/local/libexec/pfclash fs/bin fs/sbin fs/lib fs/libexec fs/dev fs/var/run fs/var/db/pfclash fs/conf/pfclash fs/tmp
+for x in /bin /sbin /usr/bin /usr/sbin /lib /usr/lib /libexec; do mount_nullfs $x /tmp/fs$x; done
+mount -t devfs devfs /tmp/fs/dev
+cp -R /etc /tmp/fs/etc
+mkdir -p fs/usr/local/bin fs/usr/local/sbin fs/var/cache/pkg fs/var/log fs/var/tmp fs/var/empty
+cp pkg-static fs/usr/local/sbin/pkg-static
+chmod 755 fs/usr/local/sbin/pkg-static
+tar -xzf bundle.tar.gz -C fs/tmp
+echo '#!/bin/sh
+echo PHP-STUB "$@"
+exit 0' >fs/usr/local/bin/php
+chmod 755 fs/usr/local/bin/php
+pkgtest() { chroot /tmp/fs /usr/local/sbin/pkg-static "$@"; }
+mkdir fs/etc/inc
+touch fs/etc/inc/pkg-utils.inc fs/conf/config.xml
+echo '#!/bin/sh
+echo '\''rdr-anchor "pfclash"'\'' | /sbin/pfctl -f -' >fs/etc/rc.filter_configure
+chmod 755 fs/etc/rc.filter_configure
+chroot /tmp/fs /bin/sh -e /tmp/pfclash/install.sh
+pkgtest info -l pfSense-pkg-Clash
+ls -l fs/usr/local/libexec/pfclash/
+ctl() { chroot /tmp/fs /usr/local/libexec/pfclash/pfclash "$@" ; }
+ctl status
+ifconfig epair create
+ifconfig epair create
+ifconfig epair0a 192.168.7.1/24 up
+ifconfig epair1a 8.0.0.1/24 up
+jail -c name=client persist vnet vnet.interface=epair0b
+jail -c name=server persist vnet vnet.interface=epair1b
+jexec client ifconfig epair0b 192.168.7.2/24 up
+jexec client route add default 192.168.7.1
+jexec server ifconfig epair1b 8.0.0.2/24 up
+jexec server route add default 8.0.0.1
+echo 'rdr-anchor "pfclash"' | pfctl -f -
+pfctl -e
+pfctl -sn
+echo '{"action":"save","index":null,"activate":true,"profile":{"name":"LAN test","yaml":"rules:\n  - DOMAIN,blocked.example,REJECT\n  - DST-PORT,8890,REJECT\n  - MATCH,DIRECT\n"}}' | ctl request epair0a
+ctl start epair0a || { cat fs/var/run/pfclash/*.log; exit 2; }
+pfctl -a pfclash -sn
+echo 'rdr-anchor "pfclash"' | pfctl -f -
+pfctl -a pfclash -sn
+ctl status
+jexec server sh -c 'echo HTTP_REPLY | nc -w 4 -l 8888' > /tmp/tcp.rcv &
+jexec server sh -c 'echo UDP_REPLY | nc -w 4 -u -l 8889' > /tmp/udp.rcv &
+sleep 1
+set +e
+echo TCP_DATA | jexec client nc -w 3 8.0.0.2 8888
+echo UDP_DATA | jexec client nc -uw 3 8.0.0.2 8889
+printf 'GET / HTTP/1.1\r\nHost: blocked.example\r\n\r\n' | jexec client nc -w 2 8.0.0.2 80
+echo SKIP | jexec client nc -w 2 8.0.0.2 8890
+set -e
+grep -qx TCP_DATA /tmp/tcp.rcv
+grep -qx UDP_DATA /tmp/udp.rcv
+cat /tmp/*.rcv
+pfctl -ss
+ctl status
+cat fs/var/run/pfclash/*.log
+ctl stop
+test -z "$(pfctl -a pfclash -sn)"
+ctl start epair0a
+ctl status
+pkill -TERM -x mihomo
+sleep 1
+ctl status | grep '"running":false'
+test -z "$(pfctl -a pfclash -sn)"
+chroot /tmp/fs /bin/sh /tmp/pfclash/uninstall.sh
+test ! -e /tmp/fs/usr/local/libexec/pfclash/mihomo
+echo COMPLETE

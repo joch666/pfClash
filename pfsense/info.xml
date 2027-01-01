@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<pfsensepkgs>
+  <package>
+    <name>Clash</name>
+    <internal_name>pfclash</internal_name>
+    <descr>Clash for pfSense · Mihomo proxy and LAN policy routing</descr>
+    <version>0.1.0</version>
+    <configurationfile>pfclash.xml</configurationfile>
+  </package>
+</pfsensepkgs>

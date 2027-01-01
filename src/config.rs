@@ -1,0 +1,216 @@
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::net::Ipv4Addr;
+
+pub const CONTROL: &str = "127.0.0.1:19090";
+pub const REDIRECT: u16 = 17893;
+const DEFAULT: &str = "proxy-groups:\n  - name: 默认出口\n    type: select\n    proxies: [DIRECT, REJECT]\nrules:\n  - MATCH,默认出口\n";
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub port: u16,
+    pub mode: String,
+    pub level: String,
+    pub autostart: bool,
+    pub transparent: bool,
+    pub bypass: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Profile {
+    pub name: String,
+    pub yaml: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct State {
+    pub settings: Settings,
+    pub active: usize,
+    pub profiles: Vec<Profile>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            settings: Settings {
+                port: 7890,
+                mode: "rule".into(),
+                level: "info".into(),
+                autostart: false,
+                transparent: true,
+                bypass: vec![],
+            },
+            active: 0,
+            profiles: vec![Profile {
+                name: "初始配置 · 直连".into(),
+                yaml: DEFAULT.into(),
+            }],
+        }
+    }
+}
+
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.port >= 1024 && ![REDIRECT, 19090].contains(&self.port),
+            "混合端口应在 1024–65535 之间，且不能使用 17893 或 19090"
+        );
+        ensure!(
+            matches!(self.mode.as_str(), "rule" | "direct" | "global"),
+            "代理模式无效"
+        );
+        ensure!(
+            matches!(
+                self.level.as_str(),
+                "silent" | "error" | "warning" | "info" | "debug"
+            ),
+            "日志级别无效"
+        );
+        ensure!(self.bypass.len() <= 128, "最多添加 128 个网段");
+        for item in &self.bypass {
+            let (ip, bits) = item
+                .split_once('/')
+                .context("绕过地址需使用 IPv4 CIDR 格式")?;
+            let ip: Ipv4Addr = ip.parse().context("绕过地址无效")?;
+            let bits: u32 = bits.parse().context("网段掩码无效")?;
+            ensure!(
+                (1..=32).contains(&bits)
+                    && item == &format!("{ip}/{bits}")
+                    && u32::from(ip).trailing_zeros() >= 32 - bits,
+                "请填写规范的 IPv4 网络地址，如 203.0.113.0/24"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    pub fn profile(&self, index: usize) -> Result<&Profile> {
+        self.profiles.get(index).context("配置不存在，请刷新")
+    }
+
+    pub fn render(&self, index: usize, token: &str) -> Result<Vec<u8>> {
+        let profile = self.profile(index)?;
+        ensure!(
+            !profile.name.trim().is_empty()
+                && profile.name.chars().count() <= 48
+                && !profile.name.chars().any(char::is_control),
+            "名称应为 1–48 个字符"
+        );
+        ensure!(profile.yaml.len() <= 1024 * 1024, "单份配置不能超过 1 MiB");
+        let settings = &self.settings;
+        settings.validate()?;
+        let mut raw: serde_yaml::Value =
+            serde_yaml::from_str(&profile.yaml).context("YAML 语法错误")?;
+        raw.apply_merge()?;
+        let mut input = serde_json::to_value(raw)?;
+        let fields = input.as_object_mut().context("请导入 Clash YAML 配置")?;
+        ensure!(
+            ["proxies", "proxy-providers", "rules", "proxy-groups"]
+                .iter()
+                .any(|key| fields.contains_key(*key)),
+            "未找到节点、策略组或规则"
+        );
+        // Build a fresh document. Imported profiles never control local listeners or the management API.
+        let mut doc = json!({
+            "mixed-port": settings.port, "allow-lan": false, "bind-address":"127.0.0.1",
+            "external-controller": CONTROL, "secret":token, "mode": settings.mode,
+            "log-level": settings.level, "ipv6":false, "profile":{"store-selected":true},
+            "sniffer":{"enable":true,"parse-pure-ip":true,"override-destination":false,
+                "sniff":{"HTTP":{"ports":["80","8080"]},"TLS":{"ports":["443","8443"]},"QUIC":{"ports":["443"]}}}
+        });
+        for key in [
+            "proxies",
+            "proxy-groups",
+            "proxy-providers",
+            "rules",
+            "sub-rules",
+            "rule-providers",
+            "hosts",
+        ] {
+            if let Some(value) = fields.remove(key) {
+                doc[key] = value;
+            }
+        }
+        for key in ["proxy-providers", "rule-providers"] {
+            if let Some(providers) = doc.get_mut(key) {
+                for provider in providers
+                    .as_object_mut()
+                    .context("订阅列表应为映射")?
+                    .values_mut()
+                {
+                    let p = provider.as_object_mut().context("订阅条目格式错误")?;
+                    match p.get("type").and_then(Value::as_str) {
+                        Some("http") => {
+                            ensure!(
+                                p.get("url")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|u| u.starts_with("https://")),
+                                "远程提供者必须使用 HTTPS"
+                            );
+                            // Let Mihomo use its URL-based cache key.
+                            p.remove("path");
+                        }
+                        Some("inline") => (),
+                        _ => bail!("仅支持 HTTPS 和 inline 提供者"),
+                    }
+                }
+            }
+        }
+        if doc.get("rules").is_none() {
+            if doc.get("proxy-groups").is_none() {
+                doc["proxy-groups"] =
+                    json!([{"name":"节点选择","type":"select","include-all":true}]);
+            }
+            let name = doc["proxy-groups"][0]["name"]
+                .as_str()
+                .context("缺少可用策略组")?;
+            doc["rules"] = json!([format!("MATCH,{name}")]);
+        }
+        Ok(serde_json::to_vec(&doc)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn safe_defaults_and_overrides() {
+        let mut s = State::default();
+        assert!(s.settings.transparent && !s.settings.autostart);
+        s.profiles[0].yaml.push_str("allow-lan: true\nexternal-controller: 0.0.0.0:9000\ntun: {enable: true}\nlisteners: [{}]\nsecret: leak\n");
+        let v: Value = serde_json::from_slice(&s.render(0, "private").unwrap()).unwrap();
+        assert_eq!(v["allow-lan"], false);
+        assert_eq!(v["secret"], "private");
+        assert_eq!(v["external-controller"], CONTROL);
+        assert!(v.get("tun").is_none() && v.get("listeners").is_none());
+    }
+    #[test]
+    fn reject_invalid_port_cidr_and_profiles() {
+        let mut s = State::default();
+        for bad in [
+            "0.0.0.0/0",
+            "1.2.3.4/24",
+            "1.1.1.1/32\npass",
+            "1.2.3.4/33",
+            "10.0.0.0/+8",
+        ] {
+            s.settings.bypass = vec![bad.into()];
+            assert!(s.settings.validate().is_err());
+        }
+        s.settings.bypass = vec!["10.0.0.0/8".into(), "1.1.1.1/32".into()];
+        assert!(s.settings.validate().is_ok());
+        for yaml in [
+            "not yaml",
+            "rules: [",
+            "proxy-providers: {x: {type: file, path: /etc/passwd}}",
+        ] {
+            s.profiles[0].yaml = yaml.into();
+            assert!(s.render(0, "").is_err());
+        }
+        s.settings.port = 19090;
+        assert!(s.settings.validate().is_err());
+    }
+}

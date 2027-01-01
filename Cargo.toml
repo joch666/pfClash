@@ -1,0 +1,25 @@
+[package]
+name = "pfclash"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+repository = "https://github.com/joch666/pfClash"
+description = "Rust service manager and transparent LAN proxy bridge for pfSense and Mihomo"
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+percent-encoding = "2"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tokio = { version = "1", features = ["io-util", "net", "time", "rt", "macros", "sync"] }
+ureq = { version = "3", default-features = false }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = "s"

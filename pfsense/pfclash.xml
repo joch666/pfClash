@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<packagegui>
+  <name>pfclash</name>
+  <title>Services: Clash</title>
+  <include_file>/usr/local/pkg/pfclash.inc</include_file>
+  <filter_rules_needed>pfclash_filter_rules</filter_rules_needed>
+  <menu>
+    <name>Clash</name>
+    <section>Services</section>
+    <url>/pfclash.php</url>
+  </menu>
+  <service>
+    <name>pfclash</name>
+    <rcfile>pfclash.sh</rcfile>
+    <executable>pfclash</executable>
+    <description>Clash · Mihomo</description>
+    <starts_on_sync>yes</starts_on_sync>
+  </service>
+  <custom_php_resync_config_command>pfclash_sync();</custom_php_resync_config_command>
+</packagegui>
