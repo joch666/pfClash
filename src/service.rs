@@ -26,11 +26,11 @@ extern "C" fn terminate(_: libc::c_int) {
 pub struct Service {
     pub run: PathBuf,
     state: PathBuf,
-    cache: PathBuf,
+    pub(crate) cache: PathBuf,
     core: PathBuf,
 }
 
-fn atomic(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("new");
     let mut f = File::create(&tmp)?;
     f.write_all(data)?;
@@ -170,16 +170,20 @@ impl Service {
     }
 
     fn command(&self, doc: &[u8]) -> Result<Command> {
+        self.command_in(doc, &self.cache, "input")
+    }
+
+    pub(crate) fn command_in(&self, doc: &[u8], dir: &Path, input_name: &str) -> Result<Command> {
         // Feed the config through an already-open descriptor. No secrets in argv or cache.
-        let input = self.run.join("input");
+        let input = self.run.join(input_name);
         fs::write(&input, doc)?;
         let file = File::open(&input)?;
         fs::remove_file(input)?;
         let mut cmd = Command::new(&self.core);
         cmd.arg("-d")
-            .arg(&self.cache)
+            .arg(dir)
             .args(["-f", "-"])
-            .current_dir(&self.cache)
+            .current_dir(dir)
             .stdin(file)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -197,12 +201,14 @@ impl Service {
                     "pfclash 不能使用特权账号"
                 )
             );
-            if !self.cache.try_exists()? {
-                fs::create_dir(&self.cache)?;
-                std::os::unix::fs::chown(&self.cache, Some(user.pw_uid), Some(user.pw_gid))?;
+            for path in [self.cache.as_path(), dir] {
+                if !path.try_exists()? {
+                    fs::create_dir(path)?;
+                    std::os::unix::fs::chown(path, Some(user.pw_uid), Some(user.pw_gid))?;
+                }
             }
             cmd.env_clear()
-                .env("HOME", &self.cache)
+                .env("HOME", dir)
                 .env("PATH", "/usr/bin:/bin:/usr/local/bin")
                 .uid(user.pw_uid)
                 .gid(user.pw_gid);
@@ -210,9 +216,16 @@ impl Service {
         Ok(cmd)
     }
 
-    pub fn validate(&self, state: &State, index: usize) -> Result<()> {
-        let doc = state.render(index, "test-only")?;
-        let mut child = self.command(&doc)?.arg("-t").spawn()?;
+    pub fn validate(&self, state: &State, index: usize, interfaces: Option<&str>) -> Result<()> {
+        let doc = match interfaces {
+            Some(arg) => state.runtime_config(index, "test-only", arg)?,
+            None => state.render(index, "test-only")?,
+        };
+        Self::check_config(self.command(&doc)?, 22)
+    }
+
+    pub(crate) fn check_config(mut command: Command, timeout: u64) -> Result<()> {
+        let mut child = command.arg("-t").spawn()?;
         let output = child.stdout.take().unwrap();
         let collector = thread::spawn(move || {
             let mut bytes = vec![];
@@ -221,7 +234,7 @@ impl Service {
         });
         let start = Instant::now();
         while child.try_wait()?.is_none() {
-            if start.elapsed() > Duration::from_secs(22) {
+            if start.elapsed() > Duration::from_secs(timeout) {
                 let _ = child.kill();
                 let _ = child.wait();
                 bail!(crate::tr(
@@ -365,7 +378,7 @@ impl Service {
             .map(char::from)
             .collect();
         atomic(&self.run.join("secret"), token.as_bytes())?;
-        let doc = state.render(state.active, &token)?;
+        let doc = state.runtime_config(state.active, &token, lan)?;
         let mut cmd = self.command(&doc)?;
         let _ = TcpListener::bind(CONTROL).context(crate::tr(
             "Controller port 19090 is in use",
@@ -445,7 +458,7 @@ impl Service {
                 .selected(lan)
                 .unwrap_or_default()
                 .join(", ");
-            let info = json!({"version":version,"lan":names,"transparent":settings.transparent,
+            let info = json!({"external":settings.network.outbound(lan)?,"version":version,"lan":names,"transparent":settings.transparent,
                 "since":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()});
             atomic(&self.run.join("ready"), &serde_json::to_vec(&info)?)
         };
@@ -483,7 +496,7 @@ impl Service {
             .selected(lan)
             .unwrap_or_default()
             .join(", ");
-        let mut result = json!({"running":self.running()?,"lan":names,"interfaces":crate::network::interfaces(lan),"settings":state.settings,
+        let mut result = json!({"running":self.running()?,"lan":names,"interfaces":crate::network::interfaces(lan),"external_interfaces":crate::network::external_interfaces(lan),"settings":state.settings,
             "active":state.active,"profiles":state.profiles.iter().map(|p|&p.name).collect::<Vec<_>>(),
             "upgrade":crate::updates::status(self),"manager":env!("CARGO_PKG_VERSION")});
         if let Ok(api) = self.api() {

@@ -14,13 +14,20 @@ function pfclash_interfaces() {
     $configured = function_exists('config_get_path') ? config_get_path('interfaces', []) : ['lan' => []];
     $map = [];
     $wan = get_real_interface('wan');
+    $lan = get_real_interface('lan');
     foreach ($configured as $key => $cfg) {
-        if (!preg_match('/^(lan|opt[0-9]+)$/D', $key) || !config_path_enabled("interfaces/$key")) continue;
+        if (!preg_match('/^(wan|lan|opt[0-9]+)$/D', $key) || !config_path_enabled("interfaces/$key")) continue;
+        $device = get_real_interface($key);
+        if (!$device || str_starts_with($device, 'lo') ||
+            !preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,14}$/D', $device)) continue;
+        if ($key === 'wan' || $device === $wan) {
+            if ($key === 'wan' && $device !== $lan) $map[] = "out:wan=$device";
+            continue;
+        }
+        // An OPT assignment can be a VPN exit without a gateway defined in pfSense.
+        if ($key !== 'lan' && $device !== $lan) $map[] = "out:$key=$device";
         if (!empty($cfg['gateway']) || !empty($cfg['gatewayv6'])) continue;
         if (isset($cfg['ipaddr']) && !filter_var($cfg['ipaddr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) continue;
-        $device = get_real_interface($key);
-        if (!$device || $device === $wan || str_starts_with($device, 'lo') ||
-            !preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,14}$/D', $device)) continue;
         $map[] = "$key=$device";
     }
     return implode(';', $map);

@@ -1,10 +1,10 @@
-# pfClash 0.2.0
+# pfClash 0.3.0
 
 **English** · [简体中文](README.zh-CN.md)
 
 Manage [Mihomo (Clash)](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.36) from **Services → Clash** in pfSense. Import a profile, choose a proxy, and see which rules handle live LAN connections. The English and Simplified Chinese WebUI runs locally and uses your pfSense login.
 
-[Download v0.2.0 preview](https://github.com/joch666/pfClash/releases/tag/v0.2.0) · [Mobile preview](docs/mobile-en.png) · [SHA-256 checksums](https://github.com/joch666/pfClash/releases/download/v0.2.0/SHA256SUMS) · [Report an issue](https://github.com/joch666/pfClash/issues)
+[Download v0.3.0 preview](https://github.com/joch666/pfClash/releases/tag/v0.3.0) · [Mobile preview](docs/mobile-en.png) · [SHA-256 checksums](https://github.com/joch666/pfClash/releases/download/v0.3.0/SHA256SUMS) · [Report an issue](https://github.com/joch666/pfClash/issues)
 
 ![pfClash dashboard showing live traffic, proxy mode and recent connections](docs/overview-en.png)
 
@@ -22,23 +22,23 @@ Run `uname -m` in the pfSense shell and download the matching archive.
 
 | Output | Package |
 | --- | --- |
-| `amd64` (64-bit Intel or AMD) | [pfclash-0.2.0-amd64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.2.0/pfclash-0.2.0-amd64.tar.gz) |
-| `arm64` or `aarch64` (64-bit ARM) | [pfclash-0.2.0-arm64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.2.0/pfclash-0.2.0-arm64.tar.gz) |
+| `amd64` (64-bit Intel or AMD) | [pfclash-0.3.0-amd64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.3.0/pfclash-0.3.0-amd64.tar.gz) |
+| `arm64` or `aarch64` (64-bit ARM) | [pfclash-0.3.0-arm64.tar.gz](https://github.com/joch666/pfClash/releases/download/v0.3.0/pfclash-0.3.0-arm64.tar.gz) |
 
 32-bit ARM is unsupported. Upload the archive to `/tmp` on the firewall. Allow at least 300 MiB of free space. If `/tmp` is a small RAM disk, use a larger writable directory and adjust the paths below.
 
-Run the following commands as root. For ARM, replace `amd64` with `arm64`. Compare the output with [SHA256SUMS](https://github.com/joch666/pfClash/releases/download/v0.2.0/SHA256SUMS) before extracting.
+Run the following commands as root. For ARM, replace `amd64` with `arm64`. Compare the output with [SHA256SUMS](https://github.com/joch666/pfClash/releases/download/v0.3.0/SHA256SUMS) before extracting.
 
 ```sh
 cd /tmp
-sha256 -q pfclash-0.2.0-amd64.tar.gz
+sha256 -q pfclash-0.3.0-amd64.tar.gz
 ```
 
 If the checksum matches, install the package.
 
 ```sh
 work=$(mktemp -d /tmp/pfclash.XXXXXXXX)
-tar -xzf /tmp/pfclash-0.2.0-amd64.tar.gz -C "$work"
+tar -xzf /tmp/pfclash-0.3.0-amd64.tar.gz -C "$work"
 cd "$work/pfclash"
 sh install.sh
 ```
@@ -53,11 +53,32 @@ The archive contains the Rust manager, Mihomo v1.19.36, the WebUI, a package man
 4. Review **Settings → Transparent LAN routing** and the bypass networks. Select **Start service**, then choose an outbound proxy under **Proxies**. Change modes live from **Overview**. Global mode uses the `GLOBAL` group. Direct mode still sends redirected traffic through Mihomo. To remove the redirect, turn off transparent routing or stop the service.
 5. Open a new connection from a LAN client that uses pfSense as its default gateway. Check **Connections**, **Logs** and **Rules** for the selected route and rule hits. Enable **Start on boot** once the network behaves as expected. The screenshots show a Windows loopback test with transparent routing disabled.
 
-## New in v0.2.0
+## Interfaces and policy databases in v0.3.0
 
-[Network settings preview](docs/network-en.png) · [Upgrading from v0.1.x](#upgrading)
+[Network settings](docs/network-en.png) · [Database manager](docs/databases-en.png) · [Upgrade instructions](#upgrading)
 
-Existing configurations start with LAN selected, DNS interception off and no device overrides. Back up `/conf/pfclash/profiles.json` before upgrading. Test any new redirects from a client on each selected subnet.
+**Network → Internal interfaces** controls which LAN and OPT subnets feed the transparent bridge. **External interface** selects one source interface for Mihomo. The default is **Automatic · System routing**. WAN and enabled OPT assignments are available, including assigned VLANs or VPN interfaces. A physical device cannot be selected for both roles. pfClash resolves logical assignments on the firewall. An unavailable explicit assignment fails validation or startup. After reassigning hardware or changing addresses, review your selections and restart the service.
+
+On FreeBSD, [Mihomo's interface setting](https://wiki.metacubex.one/en/config/general/) binds the [source address](https://github.com/MetaCubeX/mihomo/blob/v1.19.36/component/dialer/bind.go) for outbound connections. The actual next hop still depends on the firewall’s routes. pfClash leaves system gateways and [pfSense multi-WAN policies](https://docs.netgate.com/pfsense/en/latest/multiwan/policy-route.html) unchanged. Review the route and observed source IP for each uplink. The external selector does not control the separate software or database downloader.
+
+### Databases
+
+| Dataset | Used for |
+| --- | --- |
+| GeoIP · MetaDB / MMDB | Default country and region lookup, including existing `Country.mmdb` installations |
+| GeoIP · DAT | Alternative `GeoIP.dat` backend for `GEOIP` rules |
+| GeoSite | Domain lists such as `geosite:cn` |
+| ASN · MMDB | Autonomous system lookups for `IP-ASN` |
+| Rule providers | Named domain, IP and classical rule sets from the active profile |
+
+- Under **Databases**, update an individual file or all four geographic databases, even while the main service is stopped. Each file is downloaded by Mihomo using its default sources, checked separately in a temporary directory and parsed again with downloads disabled. Successful replacements keep the previous file when one exists. A failed download leaves that file untouched. The dashboard shows progress, file sizes, modification times and the result per file. **Restart the service after a manual update or restore** to reload in-memory matchers. Restoring consumes the manual backup.
+- Choose one active GeoIP format. Automatic Geo updates are opt-in and use [Mihomo’s built-in scheduler](https://github.com/MetaCubeX/mihomo/blob/v1.19.36/component/updater/update_geo.go) for databases actually used by the running profile. The default interval is 24 hours, configurable from 1 to 720 hours. The manual backup step applies to manual updates only.
+- While running, refresh individual remote rule providers or use **Refresh remote rules**. They take effect without restarting. The remote rule interval overrides the schedule of every HTTP rule provider. Set it to `0` to keep the intervals in your profile. Edit inline rules in the profile. Proxy subscriptions still have their own refresh controls under **Profiles**.
+- Upgrading from v0.2.0 keeps your internal selection, uses system routing and retains existing rule schedules. No additional database downloads are scheduled until enabled.
+
+## LAN, DNS and device policies
+
+New installations and profiles migrated from v0.1.x start with LAN selected, DNS interception off and no device overrides. Back up `/conf/pfclash/profiles.json` before upgrading. Test any new redirects from a client on each selected subnet.
 
 ### Network
 
@@ -111,7 +132,7 @@ If connectivity breaks, run `/usr/local/etc/rc.d/pfclash.sh stop` first. If the 
 
 Run `sh uninstall.sh` from the extracted directory. The script stops the service, removes the menu and service registrations, and reloads the filter. It retains your profiles, service account and cache. If needed, extract the same version again to recover the script.
 
-**To upgrade**, back up your settings, uninstall the existing version, then install the new archive. A pfSense firmware upgrade may require reinstalling third-party packages.
+See [Upgrading](#upgrading) for online and manual upgrades. A pfSense firmware upgrade may require reinstalling third-party packages.
 
 ## Build and test
 
@@ -128,8 +149,8 @@ python tools/package.py
 
 For a single architecture, append `amd64` or `arm64` to both Python commands. The scripts verify pinned downloads with SHA-256 and use `Cargo.lock` for Rust dependencies. The build cache goes in `.work/`. Archives and checksums go in `dist/`.
 
-- **Browser integration** runs locally on Windows with Playwright, PHP CLI and a real Mihomo process. Run `cargo build --locked`, put PHP at `.work/php/php.exe` and Mihomo at `.work/core-win/mihomo-windows-amd64-v1.exe`, install Playwright and Chromium, then run `node tests/ui.cjs`. It tests language selection and persistence, profiles, proxy selection, service controls, live traffic, the rule editor, network settings and provider refresh with a loopback test subscription. The pfSense login, session and LAN helpers are stubbed.
-- **FreeBSD integration** runs with `python tests/freebsd_vm.py`. Put the FreeBSD 14.4 amd64 bootonly ISO at `.work/boot.iso` and the matching official `pkg-static` at `.work/usr/local/sbin/pkg-static`. Set `QEMU` to the emulator executable. This Windows test needs bsdtar with ISO support. The guest uses VNET jails with no external NIC to check package installation and removal, PF forwarding, domain and port rules, device policies, Fake-IP return routing and redirect cleanup after core exit. Update tests use local files instead of GitHub downloads and exercise integrity failure, core recovery and package replacement. The pfSense registration and filter reload hooks use test doubles. Run `tests/guest.sh.in` only inside the disposable guest.
+- **Browser integration** runs locally on Windows with Playwright, PHP CLI and a real Mihomo process. Run `cargo build --locked`, put PHP at `.work/php/php.exe` and Mihomo at `.work/core-win/mihomo-windows-amd64-v1.exe`, install Playwright and Chromium, then run `node tests/ui.cjs`. It tests language selection and persistence, profiles, proxy selection, service controls, live traffic, the rule editor, interface selection, database settings and provider refresh with loopback fixtures. To exercise live Geo downloads and rollback, put known-good copies of the four files in `.work/geotest/` and set `PFCLASH_TEST_GEO=1`. The pfSense login, session and LAN helpers are stubbed.
+- **FreeBSD integration** runs with `python tests/freebsd_vm.py`. Put the FreeBSD 14.4 amd64 bootonly ISO at `.work/boot.iso` and the matching official `pkg-static` at `.work/usr/local/sbin/pkg-static`. Set `QEMU` to the emulator executable. This Windows test needs bsdtar with ISO support. The guest uses VNET jails with no external NIC to check package installation and removal, PF forwarding, domain and port rules, device policies, observed external source IP, Fake-IP return routing and redirect cleanup after core exit. Update tests use local files instead of GitHub downloads and exercise integrity failure, core recovery and package replacement. The pfSense registration and filter reload hooks use test doubles. Run `tests/guest.sh.in` only inside the disposable guest.
 - See the [pfSense DHCP lease view](https://github.com/pfsense/pfsense/blob/master/src/usr/local/www/status_dhcp_leases.php), [Mihomo DNS](https://wiki.metacubex.one/en/config/dns/), [listener settings](https://wiki.metacubex.one/en/config/inbound/listeners/), [GitHub release metadata](https://docs.github.com/en/rest/releases/assets) and the [pfSense package development guide](https://docs.netgate.com/pfsense/en/latest/development/develop-packages.html), [Mihomo API](https://wiki.metacubex.one/api/) and [Mihomo release assets](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.36).
 
 ## License

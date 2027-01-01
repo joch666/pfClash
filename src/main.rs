@@ -3,6 +3,7 @@ mod api;
 #[cfg_attr(not(target_os = "freebsd"), allow(dead_code, unused_imports))]
 mod bridge;
 mod config;
+mod databases;
 mod network;
 mod rules;
 mod service;
@@ -34,6 +35,17 @@ enum Request {
     Connections,
     Rules,
     Providers,
+    Databases,
+    RuleProviders,
+    UpdateRuleProvider {
+        name: String,
+    },
+    RefreshDatabase {
+        database: String,
+    },
+    RestoreDatabase {
+        database: String,
+    },
     CheckUpdate {
         component: String,
     },
@@ -92,6 +104,8 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
         | Rules
         | RuleBook { .. }
         | CheckUpdate { .. }
+        | Databases
+        | RuleProviders
         | Providers
         | Profile { .. }
         | Delay { .. } => None,
@@ -129,8 +143,16 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
             component,
             tag,
             sha256,
-        } => updates::install(svc, &component, &tag, &sha256)?,
-        UpdateProvider { name } => svc.api()?.update_provider(&name)?,
+        } => {
+            databases::ensure_idle(svc)?;
+            updates::install(svc, &component, &tag, &sha256)?;
+        }
+        UpdateProvider { name } => svc.api()?.update_provider(&name, false)?,
+        RuleProviders => return svc.api()?.rule_providers(),
+        UpdateRuleProvider { name } => svc.api()?.update_provider(&name, true)?,
+        Databases => return databases::status(svc),
+        RefreshDatabase { database } => databases::start(svc, &database)?,
+        RestoreDatabase { database } => databases::restore(svc, &database)?,
         RuleBook { index } => return rules::read(&state, index),
         SaveRules {
             index,
@@ -138,7 +160,7 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
             rules,
         } => {
             rules::edit(&mut next, index, &revision, rules)?;
-            svc.validate(&next, index)?;
+            svc.validate(&next, index, Some(lan))?;
             svc.commit(&state, &next, lan, index == state.active)?;
         }
         Delay { node } => return svc.api()?.delay(&node),
@@ -156,13 +178,14 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
                 || next.settings.level != settings.level
                 || next.settings.transparent != settings.transparent
                 || next.settings.bypass != settings.bypass
-                || next.settings.network != settings.network;
+                || next.settings.network != settings.network
+                || next.settings.databases != settings.databases;
             if settings.transparent && reload {
                 settings.network.selected(lan)?;
             }
             next.settings = settings;
             if reload {
-                svc.validate(&next, next.active)?;
+                svc.validate(&next, next.active, Some(lan))?;
             }
             if !reload && next.settings.mode != state.settings.mode && svc.running()? {
                 let api = svc.api()?;
@@ -195,12 +218,12 @@ fn dispatch(svc: &Service, lan: &str, request: Request) -> Result<Value> {
             if activate {
                 next.active = i;
             }
-            svc.validate(&next, i)?;
+            svc.validate(&next, i, Some(lan))?;
             svc.commit(&state, &next, lan, next.active == i)?;
         }
         Activate { index } => {
             next.active = index;
-            svc.validate(&next, index)?;
+            svc.validate(&next, index, Some(lan))?;
             svc.commit(&state, &next, lan, true)?;
         }
         Delete { index } => {
@@ -229,6 +252,14 @@ fn run() -> Result<Value> {
     let lan = args.get(2).map(String::as_str).unwrap_or("");
     let svc = Service::open()?;
     let request = match command {
+        "refresh-data" => {
+            #[cfg(target_os = "freebsd")]
+            unsafe {
+                libc::closefrom(3);
+            }
+            databases::worker(&svc, lan)?;
+            return Ok(Value::Null);
+        }
         "worker" => {
             #[cfg(target_os = "freebsd")]
             // The daemon must not retain any of the originating PHP-FPM sockets.
@@ -246,7 +277,7 @@ fn run() -> Result<Value> {
         }
         "validate" => {
             let state = svc.state()?;
-            svc.validate(&state, state.active)?;
+            svc.validate(&state, state.active, None)?;
             return Ok(Value::Null);
         }
         "start" => Request::Start,

@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const shapes = {
  globe:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M2 12h20 M12 2Q3 12 12 22Q21 12 12 2',
+ databases:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
  network:'M2 4h8v6H2z M14 14h8v6h-8z M6 10v7h8 M18 14V7h-8',updates:'M12 3v12m-5-5 5 5 5-5 M4 15v5h16v-5',
  home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  groups:'M5 16V9a7 7 0 0 1 14 0v7 M2 13h6v7H4q-2 0-2-2z M16 13h6v5q0 2-2 2h-4z M19 20q0 2-7 2',
@@ -31,7 +32,7 @@ function setLanguage(locale){
   for(const [el,en] of labels)el.textContent=tr(en,el.dataset.zh);
   for(const [el,en] of hints)el.placeholder=tr(en,el.dataset.zhPlaceholder);
   for(const [el,en] of aria)el.setAttribute('aria-label',tr(en,el.dataset.zhLabel));
-  pages={home:tr('Overview','概览'),groups:tr('Proxies','代理组'),profiles:tr('Profiles','配置文件'),connections:tr('Connections','连接'),rules:tr('Rules','规则'),logs:tr('Logs','日志'),network:tr('Network','网络'),settings:tr('Settings','设置'),updates:tr('Updates','升级')};
+  pages={home:tr('Overview','概览'),groups:tr('Proxies','代理组'),profiles:tr('Profiles','配置文件'),connections:tr('Connections','连接'),rules:tr('Rules','规则'),logs:tr('Logs','日志'),network:tr('Network','网络'),databases:tr('Databases','策略库'),settings:tr('Settings','设置'),updates:tr('Updates','升级')};
   modes={rule:tr('Rule','规则'),global:tr('Global','全局'),direct:tr('Direct','直连')};
   $('language').lang=tr('zh-CN','en');
   $('language').innerHTML=icon('globe')+tr('简体中文','English');
@@ -116,6 +117,7 @@ function home(){
     <div class="seg">${Object.keys(modes).map(m=>btn('mode',modes[m],m,m===cfg.mode?'on':'')).join('')}</div>
     <div class="facts">${fact('profiles',tr('Profile','当前配置'),btn('profiles','<span class="truncate">'+esc(state.profiles[state.active])+'</span>','','text-btn'))}
     ${fact('lan',tr('LAN routing','LAN 分流'),'<b class="'+(info?.transparent?'on':'')+'">'+(info?.transparent?esc(info.lan)+tr(' · Active',' · 已接管'):cfg.transparent?tr('On when running','启动后接管'):tr('Disabled','未启用'))+'</b>')}
+    ${fact('up',tr('Outbound','外网出口'),'<b>'+esc(info?.external||state.external_interfaces[cfg.network.external]||(cfg.network.external?tr('Unavailable','不可用'):tr('System routing','系统路由')))+'</b>')}
     ${fact('port',tr('Mixed port','混合端口'),'<b>'+cfg.port+'</b>')}
     ${fact('chip','Mihomo','<b>'+esc(info?.version||tr('Stopped','未运行'))+'</b>')}
     ${fact('clock',tr('Uptime','运行时间'),'<b>'+(info?elapsed(Math.max(0,Math.floor(Date.now()/1000)-info.since)):'—')+'</b>')}</div></section></div>
@@ -195,6 +197,17 @@ async function refresh(force=false,draft){
     if(page==='network'){
       const [clients,book]=await Promise.all([api('clients'),api('rule_book',{index:s.active})]);
       if(id===revision)networkView(draft||s.settings.network,clients,book.choices);
+      return;
+    }
+    if(page==='databases'){
+      const data=await api('databases');
+      if(id!==revision)return;
+      if(force||!$('dbFiles'))databaseView(draft||s.settings.databases);
+      databaseFiles(data);
+      if(force&&s.traffic){
+        const providers=await api('rule_providers');
+        if(id===revision)ruleProvidersView(providers);
+      }
       return;
     }
     if(page==='updates'){updateView();return}
@@ -288,6 +301,10 @@ document.addEventListener('click',async e=>{
     if(act==='delete'&&!confirm(tr(`Delete profile “${state.profiles[index]}”?`,`删除配置「${state.profiles[index]}」？`)))return;
     if(act==='start'&&state.settings.transparent&&!confirm(tr('Starting the service redirects new TCP and UDP connections to public IPv4 addresses on selected networks. DNS interception also redirects port 53 if enabled. PF filters see the local redirect address, so existing destination IP or port restrictions may stop working. Have you reviewed your rules and want to continue?','启动后接管所选内网到公网的 IPv4 TCP / UDP 新连接。开启 DNS 接管还会重定向 53 端口。PF 过滤规则看到的是转发后的本机地址，原有的目的地址或端口限制可能失效。确定已检查策略并继续？')))return;
     waiting=setTimeout(()=>notify(tr('Working…','操作进行中…')),600);
+    if(['refreshGeo','restoreGeo','refreshRules','refreshRule','saveData'].includes(act)){
+      await databaseAction(act,i);
+      return;
+    }
     if(act==='saveNetwork'){
       const network=networkDraft();
       if(!network.interfaces.length)throw Error(tr('Select at least one interface.','请至少选择一个接口。'));
@@ -319,14 +336,14 @@ document.addEventListener('click',async e=>{
     else await api(act,['activate','delete'].includes(act)?{index}:{});
     await refresh(true);
     notify(({start:tr('Service started','服务已启动'),stop:tr('Service stopped','服务已停止'),restart:tr('Service restarted','服务已重启'),choose:tr('Proxy changed','已切换节点'),activate:tr('Profile activated','已启用配置'),delete:tr('Profile deleted','已删除配置'),close:tr('Connection closed','已断开连接')})[act]||tr('Settings applied','设置已应用'));
-  }catch(error){if(!['saveNetwork','saveSettings','checkUpdate'].includes(act))await refresh(true);warning(error.message)}
+  }catch(error){if(!['saveNetwork','saveSettings','checkUpdate','saveData','refreshGeo','restoreGeo','refreshRules','refreshRule'].includes(act))await refresh(true);warning(error.message)}
   finally{clearTimeout(waiting);busy=false;b.disabled=false;$('language').disabled=false;$('power').disabled=!!state.upgrade.running}
 });
 $('refresh').innerHTML=icon('refresh');$('refresh').onclick=()=>{warning();refresh(true)};
 $('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'));
 $('language').onclick=()=>{
   if(busy)return;
-  const draft=page==='network'&&$('dnsMode')?networkDraft():page==='settings'&&$('port')?{
+  const draft=page==='databases'&&$('geoHours')?databaseDraft():page==='network'&&$('dnsMode')?networkDraft():page==='settings'&&$('port')?{
     port:$('port').value, level:$('level').value, bypass:$('bypass').value.split('\n'),
     transparent:$('transparent').checked, autostart:$('autostart').checked
   }:undefined;
@@ -340,4 +357,4 @@ setLanguage(['en','zh-CN'].includes(preferred)?preferred:/^zh(?:-|$)/i.test(navi
 window.addEventListener('hashchange',()=>{search='';navigate()});
 window.addEventListener('resize',()=>{if($('plot'))$('plot').innerHTML=chart()});
 navigate();
-setInterval(()=>{if(!document.hidden&&!busy&&!$('editor').open&&!$('ruleEditor').open&&(['home','logs','connections'].includes(page)||(page==='updates'&&state?.upgrade?.running)))refresh()},2000);
+setInterval(()=>{if(!document.hidden&&!busy&&!$('editor').open&&!$('ruleEditor').open&&(['home','logs','connections'].includes(page)||(page==='updates'&&state?.upgrade?.running)||(page==='databases'&&geoBusy)))refresh()},2000);

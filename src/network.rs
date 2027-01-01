@@ -20,6 +20,7 @@ pub struct Client {
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
     pub interfaces: Vec<String>,
+    pub external: String,
     pub clients: Vec<Client>,
     pub dns: String,
     pub domestic: String,
@@ -31,6 +32,7 @@ impl Default for Network {
     fn default() -> Self {
         Self {
             interfaces: vec!["lan".into()],
+            external: String::new(),
             clients: vec![],
             dns: "off".into(),
             domestic: "223.5.5.5".into(),
@@ -59,6 +61,16 @@ pub fn interfaces(arg: &str) -> BTreeMap<String, String> {
         })
         .collect()
 }
+pub fn external_interfaces(arg: &str) -> BTreeMap<String, String> {
+    arg.split(';')
+        .filter_map(|entry| {
+            let (key, device) = entry.strip_prefix("out:")?.split_once('=')?;
+            ((key == "wan" || (key != "lan" && logical(key))) && valid_name(device))
+                .then(|| (key.to_owned(), device.to_owned()))
+        })
+        .collect()
+}
+
 fn logical(key: &str) -> bool {
     key == "lan"
         || key
@@ -110,6 +122,27 @@ impl Network {
         Ok(selected)
     }
 
+    pub fn outbound(&self, arg: &str) -> Result<Option<String>> {
+        if self.external.is_empty() {
+            return Ok(None);
+        }
+        let name=external_interfaces(arg).remove(&self.external).context(tr(
+           "Selected external interface is unavailable. Check assignments or select system routing.",
+           "所选外网接口不可用，请检查接口分配或改用系统路由。"))?;
+        let internal = interfaces(arg);
+        ensure!(
+            !self
+                .interfaces
+                .iter()
+                .any(|key| internal.get(key) == Some(&name)),
+            tr(
+                "Internal and external devices must differ",
+                "内网和外网不能使用同一设备"
+            )
+        );
+        Ok(Some(name))
+    }
+
     pub fn policies(&self) -> Vec<&str> {
         let mut names = Vec::new();
         for c in &self.clients {
@@ -151,6 +184,16 @@ impl Network {
             tr(
                 "Choose at least one valid LAN or OPT interface",
                 "请选择有效的 LAN 或 OPT 接口"
+            )
+        );
+        ensure!(
+            self.external.is_empty()
+                || ((self.external == "wan"
+                    || (self.external != "lan" && logical(&self.external)))
+                    && !self.interfaces.contains(&self.external)),
+            tr(
+                "Choose an external interface separate from the internal interfaces",
+                "外网接口不能与内网接口相同"
             )
         );
         ensure!(

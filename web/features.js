@@ -5,6 +5,7 @@ const field=(label,input)=>`<label class="field"><span>${label}</span>${input}</
 let leases=[],policies=[],book,rulePage=0,updates={};
 function networkDraft(){
   return {
+    external:$('outbound').value,
     interfaces:[...document.querySelectorAll('[name=iface]:checked')].map(c=>c.value),
     dns:$('dnsMode').value,domestic:$('domestic').value.trim(),upstream:$('upstream').value.trim(),
     domains:$('domains').value.trim().split(/[\s,]+/).filter(Boolean),
@@ -33,6 +34,7 @@ function networkView(cfg,clients,policyNames){
   leases=clients;
   policies=policyNames;
   const devices=Object.entries(state.interfaces);
+  const exits=Object.entries(state.external_interfaces);
   const choices=devices.map(([id,name])=>`<label class="check net-chip">
       <input type="checkbox" name="iface" value="${esc(id)}" ${cfg.interfaces.includes(id)?'checked':''}>${esc(id.toUpperCase())} · ${esc(name)}</label>`).join('');
   const missing=cfg.interfaces.filter(x=>!Object.hasOwn(state.interfaces,x));
@@ -41,6 +43,13 @@ function networkView(cfg,clients,policyNames){
     <p class="muted">${tr('Choose enabled LAN or OPT assignments, including assigned VLANs. Confirm each is an internal network.','可选择已启用的 LAN 或 OPT，包括已分配的 VLAN。请确认每个选项都是内网。')}</p>
     <div class="wrap">${choices||tr('No eligible interfaces','没有可用接口')}</div>
     ${missing.length?`<p class="error">${tr('Unavailable','接口不可用')} · ${esc(missing.join(', '))}</p>`:''}
+    <div class="routing-exit">
+      ${field(tr('External interface','外网接口'),`<select id="outbound">
+        <option value="">${tr('Automatic · System routing','自动 · 使用系统路由')}</option>
+        ${cfg.external&&!Object.hasOwn(state.external_interfaces,cfg.external)?`<option value="${esc(cfg.external)}">${esc(cfg.external)} · ${tr('Unavailable','不可用')}</option>`:''}
+        ${exits.map(([id,name])=>`<option value="${esc(id)}">${esc(id.toUpperCase())} · ${esc(name)}</option>`).join('')}</select>`)}
+      <p class="muted">${tr('Bind Mihomo connections to this interface’s source address. pfSense still selects the gateway. Check system routing for multi-WAN.','Mihomo 出站连接绑定此接口的源地址。实际网关由 pfSense 决定，多 WAN 请检查系统路由。')}</p>
+    </div>
     ${state.settings.transparent?'':`<p class="muted">${tr('Transparent routing is off. Enable it in Settings to redirect traffic.','透明分流已关闭，在设置中开启后才能接管流量。')}</p>`}
     </section>
     <section class="card feature">
@@ -62,6 +71,16 @@ function networkView(cfg,clients,policyNames){
     <details><summary>${tr('DHCP leases','DHCP 租约')} · ${leases.length}</summary>
       ${leases.length?table(['IPv4',tr('Name','名称'),'MAC',tr('Interface','接口'),''],leases.map((c,i)=>[esc(c.ip),esc(c.name),esc(c.mac),esc(c.interface),`<button class="text-btn" data-client="${i}">${tr('Assign','分配策略')}</button>`])):`<p class="muted">${tr('No active leases found. Add an IPv4 address manually.','未发现可用租约，可手动输入 IPv4 地址。')}</p>`}
     </details></section><div class="row"><small>${tr('Applying changes restarts the running service.','应用变更会重启运行中的服务。')}</small>${btn('saveNetwork',tr('Apply network settings','应用网络设置'),'','solid')}</div>`;
+  $('outbound').value=cfg.external;
+  const internal=[...document.querySelectorAll('[name=iface]')];
+  const syncInterfaces=()=>{
+    const selected=new Set(internal.filter(el=>el.checked).map(el=>state.interfaces[el.value]));
+    for(const o of $('outbound').options)o.disabled=!!o.value&&selected.has(state.external_interfaces[o.value]);
+    const external=state.external_interfaces[$('outbound').value];
+    for(const el of internal)el.disabled=!el.checked&&!!external&&state.interfaces[el.value]===external;
+  };
+  for(const input of [...internal,$('outbound')])input.onchange=syncInterfaces;
+  syncInterfaces();
   $('dnsMode').value=cfg.dns;
   cfg.clients.forEach(addClient);
   $('addClient').onclick=()=>addClient().focus();

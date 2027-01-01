@@ -39,7 +39,7 @@ iso.write_bytes(data)
 del data
 
 with tarfile.open(work / 'lab.tar', 'w') as f:
-    f.add('dist/pfclash-0.2.0-amd64.tar.gz', 'bundle.tar.gz')
+    f.add('dist/pfclash-0.3.0-amd64.tar.gz', 'bundle.tar.gz')
     f.add(work / 'usr/local/sbin/pkg-static', 'pkg-static')
     # Local bytes stand in for the HTTPS transfer in this offline VM.
     script = Path('pfsense/upgrade.sh').read_text(encoding='utf-8').replace('fetch -T 90 -qo asset "$url"', 'cp "$url" asset').encode()
@@ -61,7 +61,7 @@ log = work/'guest.log'
 with log.open('wb') as f:
     subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=420, check=True)
 output = log.read_text(encoding='utf-8',errors='replace')
-for message in ['\nHTTP_REPLY\n','\nUDP_REPLY\n','\nPOLICY_REPLY\n','\nDNS_RETURN_OK\n','\nUPGRADE_OK\n', 'Domain(blocked.example) using REJECT',
+for message in ['\nHTTP_REPLY\n','\nUDP_REPLY\n','\nPOLICY_REPLY\n','\nEGRESS_OK\n','\nDNS_RETURN_OK\n','\nUPGRADE_OK\n', 'Domain(blocked.example) using REJECT',
                 'DstPort(8890) using REJECT', 'Installed. Open Services', 'Removed. Settings', '\nCOMPLETE\n']:
     if message not in output:
         raise RuntimeError(f'Missing {message!r}, see {log}')

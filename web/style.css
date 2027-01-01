@@ -63,6 +63,13 @@ dialog .check{display:flex!important}dialog textarea{height:clamp(160px,32vh,340
 [hidden]{display:none!important}
 .feature{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .feature .wrap,#buildRule,.wrap{display:flex;gap:10px;flex-wrap:wrap}
+.routing-exit{display:grid;grid-template-columns:minmax(200px,1fr) 2fr;gap:22px;align-items:end;border-top:1px solid var(--line);padding-top:16px}
+.db-file{display:grid;gap:8px;min-width:0;background:var(--bg);border-radius:12px;padding:16px}
+.db-file .row:last-child{margin-top:4px}
+.db-ok,#dbProgress{color:var(--green)}
+#ruleSources .provider{padding-bottom:12px}
+.db-file .tag{background:var(--tint);color:var(--accent)}
+@media(max-width:720px){.routing-exit{grid-template-columns:1fr;gap:8px}}
 .net-chip{border:1px solid var(--line);padding:9px 14px;border-radius:10px;cursor:pointer}
 .net-chip:has(:checked){background:var(--tint);color:var(--accent)}
 .net-fields{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr))}

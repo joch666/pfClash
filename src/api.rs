@@ -63,11 +63,26 @@ impl Api {
         Ok(Value::Array(items))
     }
 
-    pub fn update_provider(&self, name: &str) -> Result<()> {
+    pub fn rule_providers(&self) -> Result<Value> {
+        let data = self.get("/providers/rules")?;
+        let mut items = vec![];
+        if let Some(providers) = data["providers"].as_object() {
+            for (name, p) in providers {
+                items.push(
+                    json!({"name":name,"type":p["vehicleType"],"updated":p["updatedAt"],
+                  "count":p["ruleCount"],"behavior":p["behavior"],"format":p["format"]}),
+                );
+            }
+        }
+        Ok(Value::Array(items))
+    }
+
+    pub fn update_provider(&self, name: &str, rules: bool) -> Result<()> {
+        let kind = if rules { "rules" } else { "proxies" };
         let name = segment(name)?;
         let r = self
             .agent
-            .put(format!("http://{CONTROL}/providers/proxies/{name}"))
+            .put(format!("http://{CONTROL}/providers/{kind}/{name}"))
             .header("Authorization", &self.auth)
             .config()
             .timeout_global(Some(Duration::from_secs(25)))

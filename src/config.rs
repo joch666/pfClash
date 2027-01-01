@@ -18,6 +18,8 @@ pub struct Settings {
     pub bypass: Vec<String>,
     #[serde(default)]
     pub network: crate::network::Network,
+    #[serde(default)]
+    pub databases: crate::databases::Preferences,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -44,6 +46,7 @@ impl Default for State {
                 transparent: true,
                 bypass: vec![],
                 network: Default::default(),
+                databases: Default::default(),
             },
             active: 0,
             profiles: vec![Profile {
@@ -99,6 +102,7 @@ impl Settings {
                 )
             );
         }
+        self.databases.validate()?;
         self.network.validate(self.port)
     }
 }
@@ -109,6 +113,35 @@ impl State {
             "Profile not found. Refresh the page",
             "配置不存在，请刷新",
         ))
+    }
+
+    pub fn runtime_config(&self, index: usize, token: &str, assignments: &str) -> Result<Vec<u8>> {
+        let raw = self.render(index, token)?;
+        let Some(name) = self.settings.network.outbound(assignments)? else {
+            return Ok(raw);
+        };
+        let mut doc: Value = serde_json::from_slice(&raw)?;
+        doc["interface-name"] = json!(name);
+        // Keep an imported adapter or provider from silently overriding the selected source.
+        for key in ["proxies", "proxy-groups"] {
+            if let Some(nodes) = doc[key].as_array_mut() {
+                for node in nodes.iter_mut().filter_map(Value::as_object_mut) {
+                    node.remove("interface-name");
+                }
+            }
+        }
+        if let Some(providers) = doc["proxy-providers"].as_object_mut() {
+            for p in providers.values_mut() {
+                if p.get("override").is_none() {
+                    p["override"] = json!({});
+                }
+                let overrides = p["override"]
+                    .as_object_mut()
+                    .context("Invalid provider override")?;
+                overrides.insert("interface-name".into(), json!(name));
+            }
+        }
+        Ok(serde_json::to_vec(&doc)?)
     }
 
     pub fn render(&self, index: usize, token: &str) -> Result<Vec<u8>> {
@@ -192,6 +225,12 @@ impl State {
                             );
                             // Let Mihomo use its URL-based cache key.
                             p.remove("path");
+                            if key == "rule-providers" && settings.databases.rule_hours > 0 {
+                                p.insert(
+                                    "interval".into(),
+                                    json!(u32::from(settings.databases.rule_hours) * 3600),
+                                );
+                            }
                         }
                         Some("inline") => (),
                         _ => bail!(crate::tr(
@@ -211,6 +250,7 @@ impl State {
                 .context(crate::tr("No usable proxy group found", "缺少可用策略组"))?;
             doc["rules"] = json!([format!("MATCH,{name}")]);
         }
+        settings.databases.apply(&mut doc);
         settings.network.apply(&mut doc, index == self.active)?;
         Ok(serde_json::to_vec(&doc)?)
     }
@@ -226,7 +266,12 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("network");
+        original["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("databases");
         let mut s: State = serde_json::from_value(original).unwrap();
+        assert_eq!(s.settings.databases.hours, 24);
         assert_eq!(s.settings.network, crate::network::Network::default());
         let n = &mut s.settings.network;
         n.dns = "fake-ip".into();
@@ -252,6 +297,52 @@ mod tests {
         s.settings.network.clients[1].ip = s.settings.network.clients[0].ip;
         assert!(s.settings.validate().is_err());
     }
+    #[test]
+    fn assigned_egress_is_distinct_and_rendered_from_trusted_map() {
+        let mut s = State::default();
+        let map = "lan=igb1;opt2=igb1.20;out:opt2=igb1.20;out:wan=igb0";
+        assert!(!crate::network::interfaces(map).contains_key("wan"));
+        s.settings.network.external = "wan".into();
+        s.profiles[0].yaml.push_str("proxies: [{name: node, interface-name: igb7}]\nproxy-providers: {feed: {type: inline, payload: []}}\n");
+        let doc: Value = serde_json::from_slice(&s.runtime_config(0, "", map).unwrap()).unwrap();
+        assert_eq!(doc["interface-name"], "igb0");
+        assert!(doc["proxies"][0].get("interface-name").is_none());
+        assert_eq!(
+            doc["proxy-providers"]["feed"]["override"]["interface-name"],
+            "igb0"
+        );
+        for bad in [
+            "lan=igb1",
+            "lan=igb1;out:wan=igb1",
+            "lan=igb1;out:wan=lo0",
+            "out:wan=x\npass",
+        ] {
+            assert!(s.runtime_config(0, "", bad).is_err());
+        }
+        s.settings.network.external = "opt2".into();
+        s.settings.network.interfaces.push("opt2".into());
+        assert!(s.settings.validate().is_err());
+    }
+
+    #[test]
+    fn schedules_preserve_profile_or_override_http_only() {
+        let mut s = State::default();
+        s.profiles[0].yaml.push_str("rule-providers:\n  remote: {type: http, url: 'https://example.org/rules', interval: 4567}\n  local: {type: inline, payload: []}\n");
+        let first: Value = serde_json::from_slice(&s.render(0, "").unwrap()).unwrap();
+        assert_eq!(first["rule-providers"]["remote"]["interval"], 4567);
+        assert_eq!(first["geo-auto-update"], false);
+        s.settings.databases.rule_hours = 12;
+        s.settings.databases.automatic = true;
+        s.settings.databases.use_dat = true;
+        let doc: Value = serde_json::from_slice(&s.render(0, "").unwrap()).unwrap();
+        assert_eq!(doc["rule-providers"]["remote"]["interval"], 43200);
+        assert!(doc["rule-providers"]["local"].get("interval").is_none());
+        assert_eq!(doc["geo-auto-update"], true);
+        assert_eq!(doc["geodata-mode"], true);
+        s.settings.databases.hours = 0;
+        assert!(s.settings.validate().is_err());
+    }
+
     #[test]
     fn safe_defaults_and_overrides() {
         let mut s = State::default();

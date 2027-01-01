@@ -9,7 +9,7 @@ const env={...process.env,PFCLASH_LAB:lab};
 fs.copyFileSync('.work/core-win/mihomo-windows-amd64-v1.exe',lab+'/mihomo.exe');
 fs.copyFileSync('pfsense/pfclash.inc',lab+'/pfclash.inc');
 const read=p=>fs.readFileSync(p,'utf8');
-const html=read('web/index.html').replace('/* STYLE */',()=>read('web/style.css')).replace('/* SCRIPT */',()=>['features','rules','app'].map(f=>read('web/'+f+'.js')).join('\n'));
+const html=read('web/index.html').replace('/* STYLE */',()=>read('web/style.css')).replace('/* SCRIPT */',()=>['features','rules','databases','app'].map(f=>read('web/'+f+'.js')).join('\n'));
 fs.writeFileSync(lab+'/index.html',html.replace('<head>','<head><script>var csrfMagicToken="test-only";</script>'));
 fs.writeFileSync(lab+'/pfclash.php', read('pfsense/pfclash.php').replace('/usr/local/pkg/pfclash.inc','pfclash.inc')
   .replace('/usr/local/libexec/pfclash/pfclash',manager.replaceAll('\\','/')).replace('/usr/local/share/pfSense-pkg-Clash/index.html','index.html').replace('/dev/null','NUL'));
@@ -27,6 +27,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&($_POST['__csrf_magic']??'')!=='test-onl
 const cli=(action,data={})=>JSON.parse(execFileSync(manager,['request','igb1'],{env,input:JSON.stringify({action,...data}),encoding:'utf8'})).data;
 const settings={...cli('status').settings,transparent:false,port:17890};
 cli('settings',{settings});
+if(process.env.PFCLASH_TEST_GEO==='1')fs.cpSync('.work/geotest',lab+'/cache',{recursive:true});
 const php=spawn(path.resolve('.work/php/php.exe'),['-S','127.0.0.1:18783','-t',lab],{env,cwd:lab,windowsHide:true,stdio:['ignore','ignore','pipe']});
 php.stderr.on('data',b=>fs.appendFileSync(lab+'/php.log',b));
 const server=net.createServer(socket=>{
@@ -36,8 +37,12 @@ const server=net.createServer(socket=>{
     socket.write(Buffer.alloc(13000+Math.round(10000*Math.sin(++i/22))));
   },100);
 });
-let browser,proxy,fetches=0;
+let browser,proxy,fetches=0,ruleFetches=0;
 const provider=require('http').createServer((req,res)=>{
+  if(req.url==='/rules'){
+    ruleFetches++;
+    return res.end("payload:\n  - '+.example.org'\n  - '+.example.net'\n");
+  }
   fetches++;
   res.setHeader('subscription-userinfo','upload=1024; download=1024; total=1048576; expire=2100000000');
   res.end('proxies:\n  - {name: local-only, type: http, server: 127.0.0.1, port: 18788}\n');
@@ -98,17 +103,41 @@ const provider=require('http').createServer((req,res)=>{
   await nav('网络');
   await page.locator('#dnsMode').waitFor();
   assert.equal(await page.locator('[name=iface]').count(),2);
-  await page.check('[value=opt1]');await page.selectOption('#dnsMode','fake-ip');
+  assert.deepEqual(await page.locator('#outbound option').evaluateAll(list=>list.map(x=>x.value)),['','opt1','opt3','wan']);
+  await page.selectOption('#outbound','opt1');
+  assert(await page.locator('[name=iface][value=opt1]').isDisabled());
+  await page.selectOption('#outbound','wan');
+  await page.check('[name=iface][value=opt1]');
+  assert(await page.locator('#outbound option[value=opt1]').evaluate(el=>el.disabled));
+  await page.selectOption('#dnsMode','fake-ip');
   await page.locator('summary').click();await click('分配策略');
   await page.selectOption('.assignment select','Network policy');
   await click('English');await page.locator('#dnsMode').waitFor();
   assert.equal(await page.inputValue('#dnsMode'),'fake-ip');
+  assert.equal(await page.inputValue('#outbound'),'wan');
   await page.screenshot({path:'.work/network-en.png',fullPage:true});
   await click('Apply network settings');
   await page.getByText('Settings applied',{exact:true}).waitFor();
   assert.deepEqual(cli('status').settings.network.clients,[{ip:'192.168.7.12',policy:'Network policy'}]);
   await click('简体中文');await page.locator('#dnsMode').waitFor();
   await page.screenshot({path:'.work/network-zh.png',fullPage:true});
+  assert.equal(cli('status').settings.network.external,'wan');
+  assert.equal(cli('status').info.external,'igb0');
+  await page.selectOption('#outbound','');await click('应用网络设置');
+  await page.getByText('设置已应用',{exact:true}).waitFor();
+  await nav('策略库');await page.locator('#geoHours').waitFor();
+  assert.equal(await page.locator('.db-file').count(),4);
+  await page.selectOption('#geoFormat','dat');await page.check('#geoAuto');
+  await page.fill('#geoHours','48');await page.fill('#ruleHours','12');
+  await click('应用设置');await page.getByText('设置已应用',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.getElementById('power').disabled===false);
+  assert.deepEqual(cli('status').settings.databases,{use_dat:true,automatic:true,hours:48,rule_hours:12});
+  if(process.env.PFCLASH_TEST_GEO==='1'){
+    await click('更新全部基础库');
+    await page.locator('.db-ok').nth(3).waitFor({timeout:250000});
+    await page.screenshot({path:'.work/databases-updated.png',fullPage:true});
+    await click('恢复');await page.getByText('已恢复，请重启服务生效。',{exact:true}).waitFor();
+  }
   await nav('升级');await click('检查更新');
   await page.locator('#warn').filter({hasText:'FreeBSD'}).waitFor();
   await nav('日志');await page.locator('#log').filter({hasText:'configuration'}).waitFor();
@@ -142,7 +171,7 @@ const provider=require('http').createServer((req,res)=>{
   await page.screenshot({path:'.work/overview-zh.png'});
   await click('English');await page.locator('#plot').waitFor();
   await page.setViewportSize({width:390,height:844});
-  for(const [label,selector] of [['Profiles','.selected'],['Proxies','.node'],['Rules','td'],['Logs','#log'],['Settings','#port'],['Network','#dnsMode'],['Updates','.provider'],['Connections','td']]){
+  for(const [label,selector] of [['Profiles','.selected'],['Proxies','.node'],['Rules','td'],['Logs','#log'],['Settings','#port'],['Network','#dnsMode'],['Databases','.db-file'],['Updates','.provider'],['Connections','td']]){
     await nav(label);await page.locator(selector).first().waitFor();
     assert(!/\p{Script=Han}/u.test(await page.locator('main').innerText()),label);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),label);
@@ -153,12 +182,28 @@ const provider=require('http').createServer((req,res)=>{
   await new Promise(resolve=>provider.listen(18787,'127.0.0.1',resolve));
   const secret=read(lab+'/run/secret');
   const fixture={'mixed-port':17890,'external-controller':'127.0.0.1:19090',secret,
+    'rule-providers':{'rule feed':{type:'http',behavior:'domain',format:'yaml',url:'http://127.0.0.1:18787/rules',interval:3600},
+       embedded:{type:'inline',behavior:'domain',payload:['+.example.com']}},
     'proxy-providers':{fixture:{type:'http',url:'http://127.0.0.1:18787/test',interval:3600}},
     'proxy-groups':[{type:'select',name:'test-group',use:['fixture']}],rules:['MATCH,DIRECT']};
   const loaded=await fetch('http://127.0.0.1:19090/configs?force=true',{method:'PUT',
     headers:{'Content-Type':'application/json','Authorization':'Bearer '+secret},
     body:JSON.stringify({payload:JSON.stringify(fixture)})});
   assert.equal(loaded.status,204);
+  await page.setViewportSize({width:1440,height:1060});
+  await nav('Databases');await page.locator('#ruleSources').filter({hasText:'rule feed'}).waitFor();
+  assert.equal(await page.locator('#ruleSources button').count(),1);
+  await page.locator('#notice').waitFor({state:'hidden'});
+  await page.screenshot({path:'.work/databases-en.png',fullPage:true});
+  await click('简体中文');await page.locator('#ruleSources').filter({hasText:'rule feed'}).waitFor();
+  await page.screenshot({path:'.work/databases-zh.png',fullPage:true});
+  await click('English');await page.locator('#ruleSources').filter({hasText:'rule feed'}).waitFor();
+  const previousRequests=ruleFetches;assert(previousRequests>0);
+  await page.locator('#ruleSources button').click();
+  await page.getByText('Rule providers updated',{exact:true}).waitFor();
+  await click('Refresh remote rules');
+  await page.waitForFunction(()=>document.getElementById('power').disabled===false);
+  assert(ruleFetches>=previousRequests+2);
   await nav('Profiles');await page.locator('#providers').filter({hasText:'left of'}).waitFor();
   const count=fetches;assert(count>=1);await click('Update now');
   await page.getByText('Provider updated',{exact:true}).waitFor();assert(fetches>count);
